@@ -1653,6 +1653,57 @@ mod tests {
     }
 
     #[test]
+    fn genres_set_in_the_working_copy_are_synced_and_listed() {
+        let temp = TempDir::new("genres");
+        let (pc, stick) = with_files(&temp.0);
+        let source = open_source(&pc, &temp.0.join("source"));
+        // a gets a genre in the working copy; b's is cleared, which it has none of already.
+        assert_eq!(source.set_genre(&[0, 1], " House ").unwrap(), 2);
+        assert_eq!(source.set_genre(&[1], "").unwrap(), 1);
+        assert_eq!(source.genre(0), "House");
+        let options = tracks(track_sync::Options {
+            genres: true,
+            ..Default::default()
+        });
+
+        let found = diff(&source, &stick, &temp.0.join("scratch"), options).unwrap();
+        assert_eq!(found.tracks_changed, 1, "b has no genre on either side");
+        let field = &found.changed_tracks[0].fields[0];
+        assert_eq!(
+            (
+                field.field.as_str(),
+                field.source_value.as_str(),
+                field.working_value.as_str()
+            ),
+            ("genre", "", "House")
+        );
+
+        push(
+            &source,
+            &stick,
+            &temp.0.join("scratch"),
+            options,
+            &Progress::default(),
+        )
+        .unwrap();
+        let after = open(&stick, &temp.0.join("check"));
+        let genres: Vec<&str> = after.tracks.iter().map(|t| t.genre.as_str()).collect();
+        assert_eq!(genres, ["House", ""]);
+        // Without the option the genres are left alone.
+        let stars = tracks(track_sync::Options {
+            stars: true,
+            ..Default::default()
+        });
+        let found = diff(&source, &stick, &temp.0.join("scratch"), stars).unwrap();
+        assert!(
+            found
+                .changed_tracks
+                .iter()
+                .all(|change| change.fields.iter().all(|f| f.field != "genre"))
+        );
+    }
+
+    #[test]
     fn a_sync_of_just_the_stars_leaves_the_playlists_and_the_tracks_alone() {
         let stars_only = Options {
             skip_playlists: true,

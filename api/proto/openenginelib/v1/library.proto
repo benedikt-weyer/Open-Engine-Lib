@@ -73,6 +73,14 @@ service LibraryService {
   // above 100, NOT_FOUND for an unknown track id, INTERNAL if the database can't be
   // written.
   rpc SetRating(SetRatingRequest) returns (SetRatingResponse);
+  // Sets the genre of tracks in the working copy (an empty genre clears it). The source is
+  // not touched until `SyncToSource`, `ListTracks` answers with the new genre from now on,
+  // and smart playlists with rules about the genre follow: the answer has the playlists as
+  // they are now. Leading and trailing spaces are dropped.
+  // Errors: FAILED_PRECONDITION if no library is open or it is a folder of music (its genres
+  // are the files' tags, which are not written), NOT_FOUND for an unknown track id (nothing
+  // changes then), INTERNAL if the database can't be written.
+  rpc SetGenre(SetGenreRequest) returns (SetGenreResponse);
   // Adds a smart playlist to the working copy, at the top level after the smart
   // playlists that are there. Playlist ids after it change: the answer has the new list
   // of playlists. The source is not touched until `SyncToSource`.
@@ -403,6 +411,18 @@ message SetRatingRequest {
 }
 message SetRatingResponse {}
 
+message SetGenreRequest {
+  // `Track.id`s.
+  repeated uint32 track_ids = 1;
+  string genre = 2;
+}
+message SetGenreResponse {
+  // How many of the tracks had another genre before.
+  uint32 changed = 1;
+  // All playlists as `ListPlaylists` answers now (smart playlists can have other tracks).
+  repeated Playlist playlists = 2;
+}
+
 message CreateSmartPlaylistRequest {
   string title = 1;
   SmartRules rules = 2;
@@ -578,6 +598,8 @@ message GetLibrarySyncDiffRequest {
   // other options ask for is still done, so that a sync of just the stars changes only the
   // stars. Without it the playlists are made the same, as always.
   bool skip_playlists = 10;
+  // The other library's genres become those of the open library, for the tracks both have.
+  bool sync_genres = 11;
 }
 // Lists are cut at 200 entries, the counts are complete.
 message GetLibrarySyncDiffResponse {
@@ -594,7 +616,7 @@ message GetLibrarySyncDiffResponse {
   // Tracks that would be added to the other library (`copy_tracks`).
   uint32 tracks_added = 7;
   repeated TrackRef added_tracks = 8;
-  // Tracks of the other library that would change (stars, path); in the fields of a
+  // Tracks of the other library that would change (stars, genre, path, analysis); in the fields of a
   // change `source_value` is what the other library has and `working_value` what it gets.
   uint32 tracks_changed = 9;
   repeated TrackChange changed_tracks = 10;
@@ -631,6 +653,7 @@ message SyncToLibraryRequest {
   bool sync_analysis = 9;
   // As for `GetLibrarySyncDiffRequest`.
   bool skip_playlists = 10;
+  bool sync_genres = 11;
 }
 message SyncToLibraryResponse {
   string target_path = 1;

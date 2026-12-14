@@ -39,10 +39,10 @@ use repair_view::Stage as RepairStage;
 use session::{Session, SessionStore};
 use sync_view::Stage as SyncStage;
 use views::{
-    browser, cue_bar, cue_editor, deck, error_text, folder_menu, import_view, library_sync_view,
-    loop_bar, loop_editor, menubar, navbar, origin_prefix_dialog, player_bar, playlist_dialog,
-    playlist_drag, playlist_menu, progress_view, repair_view, right_click, settings, sidebar,
-    smart_editor, sync_view, tabs, toast, track_menu,
+    browser, cue_bar, cue_editor, deck, error_text, folder_menu, genre_dialog, import_view,
+    library_sync_view, loop_bar, loop_editor, menubar, navbar, origin_prefix_dialog, player_bar,
+    playlist_dialog, playlist_drag, playlist_menu, progress_view, repair_view, right_click,
+    settings, sidebar, smart_editor, sync_view, tabs, toast, track_menu,
 };
 use waveform::{Waveform, Waveforms};
 
@@ -236,6 +236,8 @@ struct State {
     smart: Option<smart_editor::Editor>,
     /// The window for adding, renaming or deleting a playlist, while it is open.
     playlist_dialog: Option<playlist_dialog::Dialog>,
+    /// The window for changing a track's genre, while it is open.
+    genre_dialog: Option<genre_dialog::Dialog>,
     /// The window for changing the folder the saved origins start with, while it is open.
     origin_prefix: Option<origin_prefix_dialog::Dialog>,
     /// The window for editing the cues of the playing track, while it is open.
@@ -479,6 +481,18 @@ pub enum Message {
     ToastTick,
     TrackMenuRemoveFromPlaylist,
     TrackMenuRemoveFromLibrary,
+    /// The menu's "Edit genre…", and the window it opens: what is typed (or picked), its
+    /// buttons, and the backend's answer (the playlists as they are then: smart playlists
+    /// follow the genre).
+    TrackMenuGenre,
+    GenreInput(String),
+    GenreConfirm,
+    GenreCancel,
+    GenreSet {
+        track: u32,
+        genre: String,
+        result: Result<Vec<model::Playlist>, String>,
+    },
     TrackRemovedFromPlaylist(Result<backend::PlaylistsEdited, String>),
     TracksRemoved(Result<open_engine_api::v1::RemoveTracksResponse, String>),
     /// The button that removes the streaming songs: the first press asks to be pressed again.
@@ -734,6 +748,7 @@ impl State {
             repair: None,
             smart: None,
             playlist_dialog: None,
+            genre_dialog: None,
             origin_prefix: None,
             cue_editor: None,
             loop_editor: None,
@@ -1179,6 +1194,7 @@ impl State {
             || self.repair.is_some()
             || self.smart.is_some()
             || self.playlist_dialog.is_some()
+            || self.genre_dialog.is_some()
             || self.origin_prefix.is_some()
             || self.cue_editor.is_some()
             || self.loop_editor.is_some()
@@ -1837,6 +1853,11 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::ToastTick
         | Message::TrackMenuRemoveFromLibrary
         | Message::TrackMenuRemoveFromPlaylist
+        | Message::TrackMenuGenre
+        | Message::GenreInput(..)
+        | Message::GenreConfirm
+        | Message::GenreCancel
+        | Message::GenreSet { .. }
         | Message::TrackRemovedFromPlaylist(..)
         | Message::TracksRemoved(..) => handlers::track_menu::handle(state, message),
         Message::MigrateOrigins
@@ -2133,6 +2154,9 @@ fn with_windows<'a>(
             folder_menu::layer(menu, !state.locked() && !state.syncing(), language)
         ]
         .into();
+    }
+    if let (Some(dialog), LibraryState::Open(_)) = (&state.genre_dialog, &state.library) {
+        return iced::widget::stack![window, genre_dialog::modal(dialog, language)].into();
     }
     match (&state.playlist_dialog, &state.library) {
         (Some(dialog), LibraryState::Open(browser)) => iced::widget::stack![
@@ -2919,6 +2943,7 @@ mod tests {
             repair: None,
             smart: None,
             playlist_dialog: None,
+            genre_dialog: None,
             origin_prefix: None,
             cue_editor: None,
             loop_editor: None,
@@ -4948,6 +4973,63 @@ mod tests {
         assert_eq!(state.smart.as_ref().unwrap().target, Some(0));
         let _ = handle(&mut state, Message::SmartCancel);
         assert!(state.smart.is_none());
+    }
+
+    #[test]
+    fn the_track_menu_opens_the_genre_window_and_its_answer_is_shown() {
+        let mut state = state();
+        let at = iced::Point::new(600.0, 300.0);
+        let _ = handle(&mut state, Message::TrackMenuOpen { row: 1, at });
+        let _ = handle(&mut state, Message::TrackMenuGenre);
+        assert!(state.track_menu.is_none());
+        let dialog = state.genre_dialog.as_ref().unwrap();
+        assert_eq!((dialog.track, dialog.genre.as_str()), (1, ""));
+        assert!(state.window_open());
+        // No second window, and the menu doesn't open another one on top.
+        let _ = handle(&mut state, Message::PlaylistNew);
+        assert!(state.playlist_dialog.is_none());
+
+        let _ = handle(&mut state, Message::GenreInput("Deep House".into()));
+        assert!(state.genre_dialog.as_ref().unwrap().changed());
+        let _ = handle(&mut state, Message::GenreCancel);
+        assert!(state.genre_dialog.is_none());
+
+        // What the backend refused is said in the window, which stays.
+        let _ = handle(&mut state, Message::TrackMenuOpen { row: 1, at });
+        let _ = handle(&mut state, Message::TrackMenuGenre);
+        let _ = handle(
+            &mut state,
+            Message::GenreSet {
+                track: 1,
+                genre: "Deep House".into(),
+                result: Err("the database is read-only".into()),
+            },
+        );
+        let dialog = state.genre_dialog.as_ref().unwrap();
+        assert!(dialog.error.as_deref().unwrap().contains("read-only"));
+        assert_eq!(
+            browser(&state).genre(browser(&state).library.track_by_id(1).unwrap()),
+            ""
+        );
+
+        // What it did is shown in the list, and offered for the next track.
+        let playlists = browser(&state).library.playlists.clone();
+        let _ = handle(
+            &mut state,
+            Message::GenreSet {
+                track: 1,
+                genre: "Deep House".into(),
+                result: Ok(playlists),
+            },
+        );
+        assert!(state.genre_dialog.is_none());
+        let shown = browser(&state);
+        assert_eq!(
+            shown.genre(shown.library.track_by_id(1).unwrap()),
+            "Deep House"
+        );
+        assert_eq!(shown.genre(shown.library.track_by_id(0).unwrap()), "");
+        assert_eq!(shown.known_genres(), ["Deep House"]);
     }
 
     #[test]

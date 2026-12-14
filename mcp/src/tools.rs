@@ -10,12 +10,13 @@ use std::path::PathBuf;
 use open_engine_api::CUE_PAD_COLORS;
 use open_engine_api::v1::{
     AnalyzeTrackRequest, CloseLibraryRequest, CreatePlaylistRequest, CreateSmartPlaylistRequest,
-    Cue, DeletePlaylistRequest, GetCuesRequest, GetLibraryStatusRequest, GetLoopsRequest,
-    GetStatusRequest, GetSyncDiffRequest, ListPlaylistsRequest, ListTracksRequest, Loop,
-    MovePlaylistRequest, OpenLibraryRequest, OpenLocalFolderRequest, PlayRequest, Playlist,
-    PullFromSourceRequest, RenamePlaylistRequest, SetCuesRequest, SetLoopsRequest,
+    Cue, DeletePlaylistRequest, GetCuesRequest, GetLibraryStatusRequest, GetLibrarySyncDiffRequest,
+    GetLoopsRequest, GetStatusRequest, GetSyncDiffRequest, ListPlaylistsRequest, ListTracksRequest,
+    Loop, MovePlaylistRequest, OpenLibraryRequest, OpenLocalFolderRequest, PlayRequest, Playlist,
+    PullFromSourceRequest, RenamePlaylistRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
     SetPlaylistTracksRequest, SetRatingRequest, SmartRule, SmartRules, StopRequest,
-    SyncToSourceRequest, TogglePauseRequest, Track, UpdateSmartPlaylistRequest,
+    SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
+    UpdateSmartPlaylistRequest,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -118,6 +119,9 @@ impl Session {
             "create_smart_playlist" => self.create_smart_playlist(args).await,
             "update_smart_playlist" => self.update_smart_playlist(args).await,
             "set_rating" => self.set_rating(args).await,
+            "set_genre" => self.set_genre(args).await,
+            "list_genres" => self.list_genres(args).await,
+            "sync_to_library" => self.sync_to_library(args).await,
             "set_cues" => self.set_cues(args).await,
             "set_loops" => self.set_loops(args).await,
             "analyze_track" => self.analyze_track(args).await,
@@ -608,6 +612,144 @@ impl Session {
                 })?;
         }
         Ok(json!({"rated": ids.len(), "stars": f64::from(rating) / 20.0}))
+    }
+
+    async fn set_genre(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let track_ids = args.u32_list("track_ids")?;
+        let genre = args.string("genre")?;
+        let done = client
+            .set_genre(SetGenreRequest {
+                track_ids,
+                genre: genre.clone(),
+            })
+            .await?
+            .into_inner();
+        Ok(json!({
+            "changed": done.changed,
+            "genre": genre.trim(),
+            "note": "smart playlists with rules about the genre follow",
+        }))
+    }
+
+    async fn list_genres(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let tracks = list_tracks(&mut client).await?;
+        let mut counts: std::collections::BTreeMap<String, usize> = Default::default();
+        let mut none = 0;
+        for track in &tracks {
+            if track.genre.is_empty() {
+                none += 1;
+            } else {
+                *counts.entry(track.genre.clone()).or_default() += 1;
+            }
+        }
+        Ok(json!({
+            "genres": counts.into_iter().map(|(genre, tracks)| json!({"genre": genre, "tracks": tracks})).collect::<Vec<_>>(),
+            "tracks_without_genre": none,
+        }))
+    }
+
+    async fn sync_to_library(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let flag = |name: &str| args.opt_bool(name).map(|value| value.unwrap_or(false));
+        let playlists = args.opt_bool("playlists")?.unwrap_or(true);
+        let target_path = args.string("target_path")?;
+        let (remove_missing, stars, genres, locations) = (
+            flag("remove_missing")? && playlists,
+            flag("stars")?,
+            flag("genres")?,
+            flag("locations")?,
+        );
+        let (copy_tracks, copy_stems, analysis, reverse, create) = (
+            flag("copy_tracks")?,
+            flag("copy_stems")?,
+            flag("analysis")?,
+            flag("reverse")?,
+            flag("create_if_missing")?,
+        );
+        if !flag("apply")? {
+            let diff = client
+                .get_library_sync_diff(GetLibrarySyncDiffRequest {
+                    target_path,
+                    remove_missing,
+                    sync_stars: stars,
+                    sync_genres: genres,
+                    sync_locations: locations,
+                    copy_tracks,
+                    reverse,
+                    create_if_missing: create,
+                    copy_stems,
+                    sync_analysis: analysis,
+                    skip_playlists: !playlists,
+                })
+                .await?
+                .into_inner();
+            let track_ref = |track: &open_engine_api::v1::TrackRef| json!({"title": track.title, "artist": track.artist, "path": track.path});
+            return Ok(json!({
+                "preview": true,
+                "library_that_changes": if reverse { "the open library's working copy" } else { "the other library" },
+                "other_library": diff.target_path,
+                "other_library_is_new": diff.target_is_new,
+                "playlists_changed": diff.playlists_changed,
+                "changed_playlists": diff.changed_playlists.iter().take(MAX_CHANGES).map(|change| json!({
+                    "name": change.name,
+                    "change": playlist_change(change.kind()),
+                    "tracks_added": change.tracks_added,
+                    "tracks_removed": change.tracks_removed,
+                })).collect::<Vec<_>>(),
+                "tracks_changed": diff.tracks_changed,
+                "changed_tracks": diff.changed_tracks.iter().take(MAX_CHANGES).map(|change| json!({
+                    "track": change.track.as_ref().map(track_ref),
+                    "fields": change.fields.iter().map(|field| json!({
+                        "field": field.field,
+                        "now": field.source_value,
+                        "becomes": field.working_value,
+                    })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
+                "tracks_added": diff.tracks_added,
+                "tracks_removed": diff.tracks_removed,
+                "tracks_missing": diff.tracks_missing,
+                "files_to_copy": diff.files_to_copy,
+                "bytes_to_copy": diff.bytes_to_copy,
+                "origins_changed": diff.origins_changed,
+                "note": "nothing was changed: call again with apply to do it",
+            }));
+        }
+        let done = client
+            .sync_to_library(SyncToLibraryRequest {
+                target_path,
+                remove_missing,
+                sync_stars: stars,
+                sync_genres: genres,
+                sync_locations: locations,
+                copy_tracks,
+                reverse,
+                create_if_missing: create,
+                copy_stems,
+                sync_analysis: analysis,
+                skip_playlists: !playlists,
+            })
+            .await?
+            .into_inner();
+        let mut answer = json!({
+            "other_library": done.target_path,
+            "created": done.created,
+            "playlists_changed": done.playlists_changed,
+            "tracks_changed": done.tracks_changed,
+            "tracks_added": done.tracks_added,
+            "tracks_removed": done.tracks_removed,
+            "tracks_missing": done.tracks_missing,
+            "files_copied": done.files_copied,
+            "origins_changed": done.origins_changed,
+            "backup_of_the_replaced_database": (!done.backup_path.is_empty()).then_some(done.backup_path),
+        });
+        if reverse {
+            answer["note"] = json!(
+                "the open library's working copy changed and was read again: fetch track and playlist ids again, and save_changes writes it to the library"
+            );
+        }
+        Ok(answer)
     }
 
     async fn set_cues(&mut self, args: &Args<'_>) -> Outcome {
@@ -1574,6 +1716,52 @@ pub fn definitions() -> Vec<Value> {
             required: &["track_ids", "stars"],
             read_only: false,
             destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "set_genre",
+            title: "Set the genre",
+            description: "Sets the genre of tracks (an empty genre clears it). Smart playlists with rules about the genre follow. Only the library's database changes, not the files' tags. list_genres shows the genres the library uses, to keep the spelling consistent.",
+            properties: json!({
+                "track_ids": ids("The tracks."),
+                "genre": {"type": "string"},
+            }),
+            required: &["track_ids", "genre"],
+            read_only: false,
+            destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "list_genres",
+            title: "Genres",
+            description: "The genres the library's tracks have, each with how many tracks have it, and how many tracks have none.",
+            properties: json!({}),
+            required: &[],
+            read_only: true,
+            destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "sync_to_library",
+            title: "Sync to another library",
+            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, analysis, paths), optionally copying the audio files and stems. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
+            properties: json!({
+                "target_path": {"type": "string", "description": "The other library's `Engine Library` folder, or the drive or folder that holds it."},
+                "apply": {"type": "boolean", "description": "Do it; else only preview. Default false."},
+                "playlists": {"type": "boolean", "description": "Make the playlists the same. Default true."},
+                "remove_missing": {"type": "boolean", "description": "Also delete playlists (and streaming songs) only the other library has."},
+                "stars": {"type": "boolean"},
+                "genres": {"type": "boolean"},
+                "analysis": {"type": "boolean", "description": "Beatgrid, tempo, key and waveform."},
+                "locations": {"type": "boolean", "description": "Overwrite the track paths as written (only when both libraries are laid out the same)."},
+                "copy_tracks": {"type": "boolean", "description": "Copy the audio files to an Engine-Tracks folder beside the library that changes, and add the tracks it lacks."},
+                "copy_stems": {"type": "boolean", "description": "Copy the .stems files too (big)."},
+                "reverse": {"type": "boolean", "description": "The other library is the master."},
+                "create_if_missing": {"type": "boolean", "description": "Make a new library there if there is none."},
+            }),
+            required: &["target_path"],
+            read_only: false,
+            destructive: true,
             library: true,
         },
         Tool {

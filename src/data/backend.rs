@@ -35,10 +35,10 @@ use open_engine_api::v1::{
     RemoveTracksRequest, RemoveTracksResponse, RenamePlaylistRequest, RenameProfileRequest,
     RepairLibraryRequest, RepairLibraryResponse, ReplaceOriginPrefixRequest,
     ReplaceOriginPrefixResponse, SaveLibraryAsRequest, SeekRequest, SelectProfileRequest,
-    SetControllerEnabledRequest, SetCuesRequest, SetLoopsRequest, SetRatingRequest, SmartRules,
-    SoundSwitchState, StopRequest, SyncToLibraryRequest, SyncToLibraryResponse,
-    SyncToSourceRequest, SyncToSourceResponse, TogglePauseRequest, UpdateSmartPlaylistRequest,
-    WatchControllerRequest,
+    SetControllerEnabledRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
+    SetRatingRequest, SmartRules, SoundSwitchState, StopRequest, SyncToLibraryRequest,
+    SyncToLibraryResponse, SyncToSourceRequest, SyncToSourceResponse, TogglePauseRequest,
+    UpdateSmartPlaylistRequest, WatchControllerRequest,
 };
 use open_engine_api::{API_VERSION, AUTHORIZATION, LIBRARY_SLOT, LISTENING_PREFIX, TOKEN_ENV};
 use tonic::metadata::MetadataValue;
@@ -697,6 +697,25 @@ pub async fn set_rating(mut backend: Backend, track_id: u32, rating: u32) -> Res
         .map_err(describe)
 }
 
+/// Sets the genre of tracks in the working copy (empty clears it): the playlists as they are
+/// then, since smart playlists follow the genre.
+pub async fn set_genre(
+    mut backend: Backend,
+    library: Arc<Library>,
+    track_ids: Vec<u32>,
+    genre: String,
+) -> Result<Vec<Playlist>, String> {
+    let answer = backend
+        .library
+        .set_genre(SetGenreRequest { track_ids, genre })
+        .await
+        .map_err(describe)?
+        .into_inner();
+    Ok(playlists_from(answer.playlists, |id| {
+        library.track_index(id)
+    }))
+}
+
 fn cues_from(cues: Vec<open_engine_api::v1::Cue>) -> Vec<Cue> {
     cues.into_iter()
         .map(|cue| Cue {
@@ -900,6 +919,7 @@ pub async fn library_sync_diff(
             remove_missing: options.remove_missing && options.playlists,
             skip_playlists: !options.playlists,
             sync_stars: options.stars,
+            sync_genres: options.genres,
             sync_locations: options.locations,
             copy_tracks: options.copy_tracks,
             copy_stems: options.copy_stems,
@@ -925,6 +945,7 @@ pub async fn sync_to_library(
             remove_missing: options.remove_missing && options.playlists,
             skip_playlists: !options.playlists,
             sync_stars: options.stars,
+            sync_genres: options.genres,
             sync_locations: options.locations,
             copy_tracks: options.copy_tracks,
             copy_stems: options.copy_stems,

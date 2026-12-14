@@ -445,6 +445,28 @@ impl LibraryService for Service {
         Ok(Response::new(api::SetRatingResponse {}))
     }
 
+    async fn set_genre(
+        &self,
+        request: Request<api::SetGenreRequest>,
+    ) -> Result<Response<api::SetGenreResponse>, Status> {
+        let library = self.engine_library()?;
+        let request = request.into_inner();
+        let indices: Vec<usize> = request.track_ids.iter().map(|&id| id as usize).collect();
+        // Writes the database: not on the async threads.
+        tokio::task::spawn_blocking(move || {
+            library
+                .set_genre(&indices, &request.genre)
+                .map(|changed| api::SetGenreResponse {
+                    changed: changed as u32,
+                    playlists: playlist_messages(&library),
+                })
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?
+        .map(Response::new)
+        .map_err(edit_status)
+    }
+
     async fn create_smart_playlist(
         &self,
         request: Request<api::CreateSmartPlaylistRequest>,
@@ -723,6 +745,7 @@ impl LibraryService for Service {
                     request.skip_playlists,
                     crate::track_sync::Options {
                         stars: request.sync_stars,
+                        genres: request.sync_genres,
                         locations: request.sync_locations,
                         copy_tracks: request.copy_tracks,
                         copy_stems: request.copy_stems,
@@ -760,6 +783,7 @@ impl LibraryService for Service {
                     request.skip_playlists,
                     crate::track_sync::Options {
                         stars: request.sync_stars,
+                        genres: request.sync_genres,
                         locations: request.sync_locations,
                         copy_tracks: request.copy_tracks,
                         copy_stems: request.copy_stems,
@@ -945,6 +969,7 @@ impl LibraryService for Service {
                             track,
                             Counts {
                                 rating: library.rating(id),
+                                genre: library.genre(id),
                                 cues: library.cue_count(id),
                                 loops: library.loop_count(id),
                                 bpm: library.analysed_bpm(id),
@@ -1533,6 +1558,7 @@ fn edit_status(error: EditError) -> Status {
 /// What a track has now, which may differ from what it was opened with.
 struct Counts {
     rating: Option<u32>,
+    genre: String,
     cues: u32,
     loops: u32,
     /// The tempo of an analysis made since the library was opened.
@@ -1553,6 +1579,7 @@ fn track_message(
 ) -> api::Track {
     let Counts {
         rating,
+        genre,
         cues: cue_count,
         loops: loop_count,
         bpm,
@@ -1570,7 +1597,7 @@ fn track_message(
         title: track.title.clone(),
         artist: track.artist.clone(),
         album: track.album.clone(),
-        genre: track.genre.clone(),
+        genre,
         bpm: bpm.or(track.bpm),
         length_seconds: track.length,
         streaming: track.streaming,

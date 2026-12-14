@@ -64,6 +64,89 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
             });
         }
         Message::TrackMenuClose => state.track_menu = None,
+        Message::TrackMenuGenre => {
+            let Some(menu) = state.track_menu.take() else {
+                return Task::none();
+            };
+            if state.locked() || state.window_open() {
+                return Task::none();
+            }
+            if let LibraryState::Open(browser) = &state.library
+                && let Some(track) = browser.library.track_by_id(menu.track)
+            {
+                state.genre_dialog = Some(genre_dialog::Dialog::new(
+                    track.id,
+                    menu.title,
+                    browser.genre(track),
+                    browser.known_genres(),
+                ));
+            }
+        }
+        Message::GenreInput(genre) => {
+            if let Some(dialog) = state.genre_dialog.as_mut().filter(|dialog| !dialog.busy) {
+                dialog.set(genre);
+            }
+        }
+        Message::GenreCancel => {
+            if state
+                .genre_dialog
+                .as_ref()
+                .is_some_and(|dialog| !dialog.busy)
+            {
+                state.genre_dialog = None;
+            }
+        }
+        // The databases are being cloned: a genre set now might miss the clone.
+        Message::GenreConfirm if state.locked() => {}
+        Message::GenreConfirm => {
+            let backend = state.backend();
+            if let (Some(dialog), LibraryState::Open(browser)) =
+                (state.genre_dialog.as_mut(), &state.library)
+                && !dialog.busy
+                && dialog.changed()
+            {
+                let Some(backend) = backend else {
+                    return Task::none();
+                };
+                dialog.busy = true;
+                let (track, genre) = (dialog.track, dialog.wanted().to_owned());
+                return Task::perform(
+                    backend::set_genre(
+                        backend,
+                        Arc::clone(&browser.library),
+                        vec![track],
+                        genre.clone(),
+                    ),
+                    move |result| Message::GenreSet {
+                        track,
+                        genre,
+                        result,
+                    },
+                );
+            }
+        }
+        Message::GenreSet {
+            track,
+            genre,
+            result,
+        } => match result {
+            Ok(playlists) => {
+                state.genre_dialog = None;
+                state.backend_error = None;
+                if let LibraryState::Open(browser) = &mut state.library {
+                    browser.set_genre(track, genre);
+                }
+                state.playlists_changed(playlists, Change::Same, None);
+            }
+            Err(error) => match &mut state.genre_dialog {
+                Some(dialog) => {
+                    let strings = state.config.effective().language.strings();
+                    dialog.busy = false;
+                    dialog.error = Some(fill(&strings.genre_failed, &[("error", &error)]));
+                }
+                None => state.backend_error = Some(error),
+            },
+        },
         Message::TrackMenuAnalyse | Message::TrackMenuStems => {
             let Some(menu) = state.track_menu.take() else {
                 return Task::none();

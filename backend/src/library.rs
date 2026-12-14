@@ -262,6 +262,8 @@ pub struct Library {
     legacy_origins: PathBuf,
     /// Ratings set since the library was opened, by index in `tracks`.
     ratings: Mutex<HashMap<usize, u32>>,
+    /// Genres set since the library was opened, by index in `tracks`.
+    genres: Mutex<HashMap<usize, String>>,
     /// A plain folder of music (see `folder`): there is no database behind it, and what
     /// reads or writes one (cues, beatgrids, ratings) finds nothing or refuses.
     folder: bool,
@@ -354,6 +356,7 @@ impl Library {
             by_origin: HashMap::new(),
             legacy_origins: origins::legacy_path(),
             ratings: Mutex::default(),
+            genres: Mutex::default(),
             folder: true,
             cue_counts: Mutex::new(counts.clone()),
             loop_counts: Mutex::new(counts),
@@ -406,6 +409,7 @@ impl Library {
             by_origin,
             legacy_origins: origins::legacy_path(),
             ratings: Mutex::default(),
+            genres: Mutex::default(),
             folder: false,
             cue_counts: Mutex::new(cue_counts),
             loop_counts: Mutex::new(loop_counts),
@@ -1087,7 +1091,10 @@ impl Library {
 
     /// Reads the playlists again after the database changed.
     fn reload_playlists(&self, connection: &Connection) -> rusqlite::Result<()> {
-        let playlists = load_playlists(connection, &self.tracks, &self.by_id, &self.by_origin)?;
+        // Smart playlists are worked out from the tracks as they are now.
+        let changed = self.current_tracks();
+        let tracks = changed.as_deref().unwrap_or(&self.tracks);
+        let playlists = load_playlists(connection, tracks, &self.by_id, &self.by_origin)?;
         *self.playlists() = playlists;
         Ok(())
     }
@@ -1213,6 +1220,75 @@ impl Library {
             cache::mark_edited(&self.cache).map_err(EditError::Cache)?;
         }
         Ok(changed)
+    }
+
+    /// The genre of the track at `index` in `tracks`, as it is now.
+    pub fn genre(&self, index: usize) -> String {
+        let set = self
+            .genres
+            .lock()
+            .expect("genres lock")
+            .get(&index)
+            .cloned();
+        set.or_else(|| self.tracks.get(index).map(|track| track.genre.clone()))
+            .unwrap_or_default()
+    }
+
+    /// The tracks with the genres set since the library was opened, if any were: what smart
+    /// playlists are worked out from.
+    fn current_tracks(&self) -> Option<Vec<Track>> {
+        let genres = self.genres.lock().expect("genres lock");
+        if genres.is_empty() {
+            return None;
+        }
+        let mut tracks = self.tracks.clone();
+        for (&index, genre) in genres.iter() {
+            if let Some(track) = tracks.get_mut(index) {
+                track.genre = genre.clone();
+            }
+        }
+        Some(tracks)
+    }
+
+    /// Sets the genre of the tracks at `indices` in `tracks` in the working copy (an empty one
+    /// clears it, as `NULL`), and works the smart playlists out again. Returns how many had
+    /// another genre. An unknown index changes nothing. The source only gets it when the
+    /// working copy is written to it.
+    pub fn set_genre(&self, indices: &[usize], genre: &str) -> Result<usize, EditError> {
+        if self.folder {
+            return Err(EditError::NotEngine);
+        }
+        if indices.iter().any(|&index| index >= self.tracks.len()) {
+            return Err(EditError::NoSuchTrack);
+        }
+        let genre = genre.trim();
+        let changing: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|&index| self.genre(index) != genre)
+            .collect();
+        if changing.is_empty() {
+            return Ok(0);
+        }
+        cache::mark_edited(&self.cache).map_err(EditError::Cache)?;
+        let connection = self.connection.lock().expect("database lock");
+        let transaction = connection.unchecked_transaction()?;
+        let value = (!genre.is_empty()).then_some(genre);
+        for &index in &changing {
+            transaction.execute(
+                "UPDATE Track SET genre = ?1 WHERE id = ?2",
+                (value, self.tracks[index].db_id),
+            )?;
+        }
+        transaction.commit()?;
+        {
+            let mut genres = self.genres.lock().expect("genres lock");
+            for &index in &changing {
+                genres.insert(index, genre.to_owned());
+            }
+        }
+        self.reload_playlists(&connection)?;
+        Ok(changing.len())
     }
 
     /// The star rating of the track at `index` in `tracks`, 0 to 100, as it is now.

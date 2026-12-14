@@ -22,9 +22,9 @@ use open_engine_api::v1::{
     PreviewFolderImportRequest, PullFromSourceRequest, RemoveStreamingTracksRequest,
     RemoveTrackFromPlaylistRequest, RemoveTracksRequest, RenameProfileRequest,
     ReplaceOriginPrefixRequest, SaveLibraryAsRequest, SelectProfileRequest,
-    SetControllerEnabledRequest, SetCuesRequest, SetLoopsRequest, SetPlaylistTracksRequest,
-    SetRatingRequest, SmartRule, SmartRules, SyncToSourceRequest, UpdateSmartPlaylistRequest,
-    WatchControllerRequest,
+    SetControllerEnabledRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
+    SetPlaylistTracksRequest, SetRatingRequest, SmartRule, SmartRules, SyncToSourceRequest,
+    UpdateSmartPlaylistRequest, WatchControllerRequest,
 };
 use open_engine_api::{
     API_VERSION, AUTHORIZATION, LIBRARY_SLOT, LISTENING_PREFIX, SLOT_ENGINE, SLOT_FOLDER, TOKEN_ENV,
@@ -650,6 +650,132 @@ async fn sets_the_tracks_of_a_playlist_in_the_working_copy_only() {
         .playlists;
     assert_eq!(playlists[alpha as usize].track_ids, [2, 1]);
     assert_eq!(std::fs::read(&source).unwrap(), source_before);
+}
+
+#[tokio::test]
+async fn sets_genres_in_the_working_copy_and_smart_playlists_follow() {
+    let temp = TempDir::new("genre");
+    let library_dir = fixture_library(&temp.0);
+    let source = library_dir.join("Database2/m.db");
+    rusqlite::Connection::open(&source)
+        .unwrap()
+        .execute_batch(
+            "CREATE TABLE Smartlist (listUuid TEXT NOT NULL PRIMARY KEY, title TEXT,
+                parentPlaylistPath TEXT, nextPlaylistPath TEXT, nextListUuid TEXT, rules TEXT,
+                lastEditTime DATETIME, UNIQUE (title, parentPlaylistPath),
+                UNIQUE (parentPlaylistPath, nextPlaylistPath, nextListUuid));",
+        )
+        .unwrap();
+    let source_before = std::fs::read(&source).unwrap();
+    let running = start(&temp.0.join("cache"));
+    let mut library = LibraryServiceClient::new(InterceptedService::new(
+        channel(&running).await,
+        with_token as fn(_) -> _,
+    ));
+    library
+        .open_library(OpenLibraryRequest {
+            path: temp.0.display().to_string(),
+        })
+        .await
+        .unwrap();
+    let houses = library
+        .create_smart_playlist(CreateSmartPlaylistRequest {
+            title: "Houses".into(),
+            rules: Some(SmartRules {
+                match_all: true,
+                rules: vec![SmartRule {
+                    column: "genre".into(),
+                    condition: "LIKE".into(),
+                    param: "%house%".into(),
+                }],
+            }),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    let smart = houses.playlist_id as usize;
+    assert_eq!(houses.playlists[smart].track_ids, [0]);
+
+    // Two (Techno) becomes Deep House, and the smart playlist has it now.
+    let set = library
+        .set_genre(SetGenreRequest {
+            track_ids: vec![0, 1],
+            genre: " Deep House ".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(set.changed, 2);
+    assert_eq!(set.playlists[smart].track_ids, [0, 1]);
+    let mut stream = library
+        .list_tracks(ListTracksRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let mut genres = Vec::new();
+    while let Some(batch) = stream.message().await.unwrap() {
+        genres.extend(batch.tracks.into_iter().map(|track| track.genre));
+    }
+    assert_eq!(genres, ["Deep House", "Deep House", "Pop"]);
+
+    // Cleared, it is out again; setting it to what it is changes nothing.
+    let cleared = library
+        .set_genre(SetGenreRequest {
+            track_ids: vec![1],
+            genre: String::new(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(cleared.playlists[smart].track_ids, [0]);
+    let same = library
+        .set_genre(SetGenreRequest {
+            track_ids: vec![0],
+            genre: "Deep House".into(),
+        })
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(same.changed, 0);
+    assert_eq!(
+        code(
+            library
+                .set_genre(SetGenreRequest {
+                    track_ids: vec![0, 99],
+                    genre: "Pop".into(),
+                })
+                .await
+        ),
+        Code::NotFound
+    );
+
+    // The source only differs once it is written, and the diff says what.
+    assert_eq!(std::fs::read(&source).unwrap(), source_before);
+    let diff = library
+        .get_sync_diff(GetSyncDiffRequest { reverse: false })
+        .await
+        .unwrap()
+        .into_inner();
+    let fields: Vec<(String, String, String)> = diff
+        .changed_tracks
+        .iter()
+        .flat_map(|change| &change.fields)
+        .filter(|field| field.field == "genre")
+        .map(|f| {
+            (
+                f.field.clone(),
+                f.source_value.clone(),
+                f.working_value.clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            ("genre".into(), "House".into(), "Deep House".into()),
+            ("genre".into(), "Techno".into(), String::new()),
+        ]
+    );
 }
 
 #[tokio::test]

@@ -47,14 +47,16 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `rename_playlist`, `move_playlist`, `delete_playlist` | As in the sidebar | `RenamePlaylist`, `MovePlaylist`, `DeletePlaylist` |
 | `create_smart_playlist`, `update_smart_playlist` | Smart playlists from rules (`field`, `condition`, `value`) | `CreateSmartPlaylist`, `UpdateSmartPlaylist` |
 | `set_rating` | Stars for several tracks | `SetRating` |
+| `set_genre`, `list_genres` | Set the genre of tracks (smart playlists follow); the genres in use and how many tracks have each | `SetGenre`, `ListTracks` |
 | `set_cues`, `set_loops` | Set or clear pads, keeping the other pads unless `replace_all` | `GetCues`/`SetCues`, `GetLoops`/`SetLoops` |
 | `analyze_track` | Beats, BPM and key, waiting until done | `AnalyzeTrack` |
 | `get_unsaved_changes` | What `save_changes` would write, and whether the library is reachable, in use or changed by someone else | `GetLibraryStatus`, `GetSyncDiff` |
 | `save_changes` | Write the working copy to the library (backed up first) | `SyncToSource` |
 | `discard_changes` | Replace the working copy by the library | `PullFromSource` |
+| `sync_to_library` | Make another library (a USB stick's) like the open one, as "Sync to…" does: playlists, and stars, genres, analysis, paths, files and stems as asked; a preview unless `apply`, and `reverse` for the other way | `GetLibrarySyncDiff`, `SyncToLibrary` |
 | `play_tracks`, `toggle_pause`, `stop_playback`, `playback_status` | Play on this computer | `Play`, `TogglePause`, `Stop`, `GetStatus` |
 
-`save_changes`, `discard_changes` and `delete_playlist` are marked destructive (`destructiveHint`), so clients ask before they run them. The server's instructions also tell the model to save only when the user asks. The read-only tools are marked `readOnlyHint`.
+`save_changes`, `discard_changes`, `sync_to_library` and `delete_playlist` are marked destructive (`destructiveHint`), so clients ask before they run them. The server's instructions also tell the model to save only when the user asks. The read-only tools are marked `readOnlyHint`.
 
 Each tool that needs tracks fetches the whole list from the backend (`ListTracks`) and filters it in the server, rather than keeping a copy. That is quick on the loopback connection, and it cannot go stale after an edit.
 
@@ -62,4 +64,4 @@ Each tool that needs tracks fetches the whole list from the backend (`ListTracks
 
 ## Tests
 
-`cargo test -p open-engine-mcp` runs the protocol's unit tests and `mcp/tests/stdio.rs`. That test starts the real server, which starts the real backend, over stdio, the way a client does. It opens a library, searches it, builds a playlist, rates a track, checks the unsaved changes and saves them to the library. It needs `open-engine-backend` built next to the server. `cargo build` and `cargo test --workspace` build it.
+`cargo test -p open-engine-mcp` runs the protocol's unit tests and `mcp/tests/stdio.rs`. That test starts the real server, which starts the real backend, over stdio, the way a client does. It opens a library, searches it, builds a playlist, rates a track, checks the unsaved changes and saves them to the library, then sets a genre (which a smart playlist follows) and syncs it to a second library. It needs `open-engine-backend` built next to the server. `cargo build` and `cargo test --workspace` build it.

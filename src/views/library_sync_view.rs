@@ -34,6 +34,8 @@ pub struct Options {
     pub remove_missing: bool,
     /// The stars of the open library replace those of the other library's tracks.
     pub stars: bool,
+    /// The genres of the open library replace those of the other library's tracks.
+    pub genres: bool,
     /// The track paths of the open library replace those of the other library, as written.
     pub locations: bool,
     /// The audio files are copied to `Engine-Tracks` beside the other library (in an
@@ -57,6 +59,7 @@ impl Default for Options {
             playlists: true,
             remove_missing: true,
             stars: true,
+            genres: true,
             // (The copied files' places are the locations.)
             locations: false,
             copy_tracks: true,
@@ -73,6 +76,7 @@ pub enum Setting {
     Playlists,
     RemoveMissing,
     Stars,
+    Genres,
     Locations,
     CopyTracks,
     CopyStems,
@@ -102,6 +106,7 @@ impl Options {
             }
             Setting::RemoveMissing => self.remove_missing = on,
             Setting::Stars => self.stars = on,
+            Setting::Genres => self.genres = on,
             Setting::Locations => self.locations = on,
             Setting::CopyTracks => self.copy_tracks = on,
             Setting::CopyStems => self.copy_stems = on,
@@ -437,6 +442,12 @@ fn ready<'a>(
             Setting::Stars,
             true
         ),
+        tick(
+            words(&strings.libsync_genres, &strings.libsync_genres_reverse),
+            options.genres,
+            Setting::Genres,
+            true
+        ),
         // The copied files' places are the locations, so there is nothing to overwrite with.
         tick(
             words(
@@ -631,6 +642,9 @@ mod tests {
         let without = options.with(Setting::Analysis, false);
         assert!(!without.analysis && !without.is_all());
         assert!(without.with(Setting::All, true).analysis);
+
+        // The genres are synced too.
+        assert!(options.genres && !options.with(Setting::Genres, false).is_all());
 
         // Only the stars: the playlists are left alone, and nothing is deleted from them.
         let stars_only = options

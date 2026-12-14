@@ -35,6 +35,10 @@ const SCHEMA: &str = "
         UPDATE PlaylistEntity SET nextEntityId = OLD.nextEntityId
         WHERE nextEntityId = OLD.id AND listId = OLD.listId;
     END;
+    CREATE TABLE Smartlist (listUuid TEXT NOT NULL PRIMARY KEY, title TEXT,
+        parentPlaylistPath TEXT, nextPlaylistPath TEXT, nextListUuid TEXT, rules TEXT,
+        lastEditTime DATETIME, UNIQUE (title, parentPlaylistPath),
+        UNIQUE (parentPlaylistPath, nextPlaylistPath, nextListUuid));
     INSERT INTO Track (id, title, artist, genre, bpmAnalyzed, length, path, originDatabaseUuid,
                        originTrackId, rating) VALUES
         (1, 'Sunrise', 'Ana', 'Deep House', 122.0, 361, '../Music/sunrise.flac', 'db', 1, 80),
@@ -242,4 +246,62 @@ fn builds_a_playlist_and_saves_it_to_the_library() {
     );
     let after = client.tool("list_open_libraries", json!({}));
     assert_eq!(after["libraries"][0]["has_unsaved_changes"], false);
+
+    // A copy of the library as it is now, on another stick, to sync genres to.
+    let other = temp.0.join("other").join("Engine Library");
+    std::fs::create_dir_all(other.join("Database2")).unwrap();
+    std::fs::copy(&database, other.join("Database2/m.db")).unwrap();
+
+    // Warehouse becomes Deep House, and a smart playlist on the genre has it.
+    let genres = client.tool("list_genres", json!({}));
+    assert_eq!(
+        genres["genres"][0],
+        json!({"genre": "Deep House", "tracks": 1})
+    );
+    let set = client.tool(
+        "set_genre",
+        json!({"track_ids": [warehouse], "genre": " Deep House "}),
+    );
+    assert_eq!(set["changed"], 1);
+    let genres = client.tool("list_genres", json!({}));
+    assert_eq!(
+        genres["genres"][0],
+        json!({"genre": "Deep House", "tracks": 2})
+    );
+    let deep = client.tool(
+        "create_smart_playlist",
+        json!({"title": "Deep", "rules": [{"field": "genre", "condition": "LIKE", "value": "%deep%"}]}),
+    );
+    assert_eq!(deep["tracks"], 2);
+    let found = client.tool("search_tracks", json!({"genre": "deep house"}));
+    assert_eq!(titles(&found["tracks"]), ["Sunrise", "Warehouse"]);
+
+    // To the other stick: first only what would change, then done.
+    let sync = json!({"target_path": temp.0.join("other"), "playlists": false, "genres": true});
+    let preview = client.tool("sync_to_library", sync.clone());
+    assert_eq!(preview["tracks_changed"], 1, "{preview}");
+    assert_eq!(
+        preview["changed_tracks"][0]["fields"][0],
+        json!({"field": "genre", "now": "Techno", "becomes": "Deep House"})
+    );
+    let in_other = |sql: &str| -> String {
+        rusqlite::Connection::open(other.join("Database2/m.db"))
+            .unwrap()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(in_other("SELECT genre FROM Track WHERE id = 2"), "Techno");
+    let mut apply = sync;
+    apply["apply"] = json!(true);
+    let done = client.tool("sync_to_library", apply);
+    assert_eq!(done["tracks_changed"], 1, "{done}");
+    assert_eq!(
+        in_other("SELECT genre FROM Track WHERE id = 2"),
+        "Deep House"
+    );
+    assert_eq!(
+        in_other("SELECT COUNT(*) || '' FROM Smartlist"),
+        "0",
+        "the playlists were left alone"
+    );
 }

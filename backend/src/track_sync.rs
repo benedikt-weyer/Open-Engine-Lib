@@ -31,6 +31,8 @@ const MAX_NAME_UNITS: usize = 255;
 pub struct Options {
     /// The other library's star ratings become those of the open library.
     pub stars: bool,
+    /// The other library's genres become those of the open library.
+    pub genres: bool,
     /// The other library's track paths become the open library's, as they are written.
     pub locations: bool,
     /// The audio files are copied into `Engine-Tracks` and the paths lead there (instead of
@@ -48,7 +50,12 @@ pub struct Options {
 
 impl Options {
     pub fn any(self) -> bool {
-        self.stars || self.locations || self.copy_tracks || self.copy_stems || self.analysis
+        self.stars
+            || self.genres
+            || self.locations
+            || self.copy_tracks
+            || self.copy_stems
+            || self.analysis
     }
 }
 
@@ -427,6 +434,21 @@ pub fn sync(
                             field: "stars".into(),
                             source_value: stars(other.rating),
                             working_value: stars(new),
+                        });
+                    }
+                }
+
+                if options.genres {
+                    let new = source.genre(index);
+                    if new != other.genre {
+                        transaction.execute(
+                            "UPDATE main.Track SET genre = ?1 WHERE id = ?2",
+                            ((!new.is_empty()).then_some(&new), other.db_id),
+                        )?;
+                        fields.push(api::FieldChange {
+                            field: "genre".into(),
+                            source_value: other.genre.clone(),
+                            working_value: new,
                         });
                     }
                 }

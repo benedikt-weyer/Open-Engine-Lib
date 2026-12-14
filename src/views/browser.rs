@@ -174,6 +174,8 @@ pub struct Browser {
     /// Ratings set since the library was fetched, by track id. (The library is shared
     /// and not changed; the backend has these too.)
     ratings: HashMap<u32, u32>,
+    /// The tags set since the library was fetched (boxed to keep `Browser` small).
+    tags: Box<SavedTags>,
     /// The cue and loop counts changed since the library was fetched (boxed to keep
     /// `Browser` small).
     counts: Box<SavedCounts>,
@@ -187,6 +189,14 @@ pub struct Browser {
     sort: Option<Sort>,
     /// The shown list in that order (boxed to keep `Browser` small).
     sorted: Box<Sorted>,
+}
+
+/// The tags of tracks set since the library was fetched, as the ratings. (The library is
+/// shared and not changed; the backend has these too.)
+#[derive(Default)]
+struct SavedTags {
+    /// By track id.
+    genres: HashMap<u32, String>,
 }
 
 /// The shown list in the order of the sort, kept while a sort is on.
@@ -212,6 +222,33 @@ impl Browser {
             Some(rating) => self.ratings.insert(id, rating),
             None => self.ratings.remove(&id),
         };
+    }
+
+    /// The genre of `track`, as it is now.
+    pub fn genre<'a>(&'a self, track: &'a Track) -> &'a str {
+        self.tags
+            .genres
+            .get(&track.id)
+            .map_or(track.genre.as_str(), String::as_str)
+    }
+
+    pub fn set_genre(&mut self, id: u32, genre: String) {
+        self.tags.genres.insert(id, genre);
+    }
+
+    /// The genres the tracks have now, each once, in order (ignoring case).
+    pub fn known_genres(&self) -> Vec<String> {
+        let mut genres: Vec<String> = self
+            .library
+            .tracks
+            .iter()
+            .map(|track| self.genre(track))
+            .filter(|genre| !genre.is_empty())
+            .map(str::to_owned)
+            .collect();
+        genres.sort_by_key(|genre| genre.to_lowercase());
+        genres.dedup();
+        genres
     }
 
     /// How many cues the track with `id` has set, as it is now.
@@ -325,6 +362,7 @@ impl Browser {
             selected: None,
             all,
             ratings: HashMap::new(),
+            tags: Box::default(),
             counts: Box::default(),
             origins: Box::default(),
             expanded: HashSet::new(),
@@ -401,7 +439,7 @@ impl Browser {
                 Column::Title => text_value(&track.title),
                 Column::Artist => text_value(&track.artist),
                 Column::Album => text_value(&track.album),
-                Column::Genre => text_value(&track.genre),
+                Column::Genre => text_value(self.genre(track)),
                 Column::Bpm => self
                     .bpm(track)
                     .and_then(|bpm| number((bpm * 100.0).round() as u64)),
@@ -1236,6 +1274,7 @@ pub fn tracks<'a>(
                         .and_then(|origin| reachable.get(origin)),
                     playing: playing == Some(row_index),
                     stars: stars_of(browser.rating(track.id)),
+                    genre: browser.genre(track),
                     cues: browser.cue_count(track.id),
                     loops: browser.loop_count(track.id),
                     analysis: browser.analysis(track),
@@ -1572,6 +1611,8 @@ struct RowState<'a> {
     playing: bool,
     /// The track's rating as 0 to 5 stars.
     stars: u8,
+    /// The track's genre, as it is now.
+    genre: &'a str,
     /// How many cues the track has set.
     cues: u32,
     /// How many loops the track has saved.
@@ -1605,6 +1646,7 @@ fn track_row<'a>(
         origin_reachable,
         playing,
         stars,
+        genre,
         cues,
         loops,
         analysis,
@@ -1655,7 +1697,7 @@ fn track_row<'a>(
             style(cell(&track.title)),
             style(cell(&track.artist)),
             style(cell(&track.album)),
-            style(cell(&track.genre)),
+            style(cell(genre)),
             style(cell(bpm)),
             style(cell(length)),
             stars_cell(track, stars, track.streaming),

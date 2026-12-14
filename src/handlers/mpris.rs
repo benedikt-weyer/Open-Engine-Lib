@@ -95,7 +95,10 @@ impl State {
                 title: track.title.clone(),
                 artist: track.artist.clone(),
                 album: track.album.clone(),
-                genre: track.genre.clone(),
+                genre: match &self.library {
+                    LibraryState::Open(browser) => browser.genre(track).to_owned(),
+                    _ => track.genre.clone(),
+                },
                 length_us: duration
                     .map(|seconds| (seconds * 1_000_000.0) as i64)
                     .or_else(|| track.length.map(|seconds| i64::from(seconds) * 1_000_000)),

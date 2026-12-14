@@ -286,6 +286,14 @@ streaming_removed: "Removed {tracks} streaming songs and {entries} playlist entr
 track_menu_playlist: Delete track from playlist
 track_menu_library: Delete track from library
 track_menu_library_confirm: Click again to delete (the file stays)
+track_menu_genre: Edit genre…
+genre_heading: Edit genre
+genre_for: "Track: {title}"
+genre_placeholder: Genre (empty for none)
+genre_known: Genres in this library
+genre_note: "Smart playlists with rules about the genre follow. The change is made in the working copy; “Save changes” writes it to the library. The file's tags are not changed."
+genre_save: Save
+genre_failed: "Could not change the genre: {error}"
 track_deleted: "Deleted the track from the library, and {entries} playlist entries."
 origin_migrate_tip: "Saves where each track's file is now as its origin, for tracks that have none yet. Origins are kept in Open Engine Lib's own database, not in the Engine library."
 origin_migrated: "Origins saved: {saved} new, {kept} already known, {skipped} without a file here."
@@ -343,6 +351,8 @@ path_unreachable: "Can't be reached. Is its drive connected?"
 sync_origins_summary: "Origins: {count} new or changed"
 libsync_origins: "Origins to write: {count}"
 libsync_stars: Set the stars to those of the open library
+libsync_genres: Set the genres to those of the open library
+libsync_genres_reverse: Set the genres to those of the other library
 libsync_analysis: "Copy the analysis (beatgrid, tempo, key, waveform) of the open library where it differs"
 libsync_analysis_reverse: "Copy the analysis (beatgrid, tempo, key, waveform) of the other library where it differs"
 libsync_locations: Overwrite the locations (paths) with those of the open library
