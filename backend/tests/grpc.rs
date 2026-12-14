@@ -22,8 +22,9 @@ use open_engine_api::v1::{
     PreviewFolderImportRequest, PullFromSourceRequest, RemoveStreamingTracksRequest,
     RemoveTrackFromPlaylistRequest, RemoveTracksRequest, RenameProfileRequest,
     ReplaceOriginPrefixRequest, SaveLibraryAsRequest, SelectProfileRequest,
-    SetControllerEnabledRequest, SetCuesRequest, SetLoopsRequest, SetRatingRequest, SmartRule,
-    SmartRules, SyncToSourceRequest, UpdateSmartPlaylistRequest, WatchControllerRequest,
+    SetControllerEnabledRequest, SetCuesRequest, SetLoopsRequest, SetPlaylistTracksRequest,
+    SetRatingRequest, SmartRule, SmartRules, SyncToSourceRequest, UpdateSmartPlaylistRequest,
+    WatchControllerRequest,
 };
 use open_engine_api::{
     API_VERSION, AUTHORIZATION, LIBRARY_SLOT, LISTENING_PREFIX, SLOT_ENGINE, SLOT_FOLDER, TOKEN_ENV,
@@ -94,9 +95,11 @@ fn start(cache: &Path) -> Running {
         .env("OPEN_ENGINE_LIB_DATA", cache.with_file_name("origins-data"))
         // Likewise for the DJ controller's bindings.
         .env("XDG_STATE_HOME", cache.with_file_name("state"))
-        // And so that the models of Beat This! that the user may have installed are not
-        // found (a test that needs them says where they are).
+        // And so that the models (Beat This!, the stems model) that are installed, for the
+        // user or for the system (an installed package's `share` is on `XDG_DATA_DIRS`), are
+        // not found: a test that needs them says where they are.
         .env("XDG_DATA_HOME", cache.with_file_name("data"))
+        .env("XDG_DATA_DIRS", cache.with_file_name("system-data"))
         .env_remove("OPEN_ENGINE_LIB_MODELS")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -574,6 +577,78 @@ async fn removes_a_track_from_a_playlist_or_from_the_library() {
         .unwrap()
         .into_inner();
     assert_eq!((none.removed, none.playlist_entries), (0, 0));
+    assert_eq!(std::fs::read(&source).unwrap(), source_before);
+}
+
+#[tokio::test]
+async fn sets_the_tracks_of_a_playlist_in_the_working_copy_only() {
+    let temp = TempDir::new("set-playlist-tracks");
+    let library_dir = fixture_library(&temp.0);
+    let source = library_dir.join("Database2/m.db");
+    rusqlite::Connection::open(&source)
+        .unwrap()
+        .execute_batch(
+            "ALTER TABLE Playlist ADD COLUMN lastEditTime DATETIME;
+             ALTER TABLE PlaylistEntity ADD COLUMN membershipReference INTEGER;",
+        )
+        .unwrap();
+    let source_before = std::fs::read(&source).unwrap();
+    let running = start(&temp.0.join("cache"));
+    let mut library = LibraryServiceClient::new(InterceptedService::new(
+        channel(&running).await,
+        with_token as fn(_) -> _,
+    ));
+    library
+        .open_library(OpenLibraryRequest {
+            path: temp.0.display().to_string(),
+        })
+        .await
+        .unwrap();
+    let playlists = library
+        .list_playlists(ListPlaylistsRequest {})
+        .await
+        .unwrap()
+        .into_inner()
+        .playlists;
+    let beta = playlists
+        .iter()
+        .position(|list| list.title == "Beta")
+        .unwrap() as u32;
+    let alpha = playlists
+        .iter()
+        .position(|list| list.title == "Alpha")
+        .unwrap() as u32;
+    // Beta holds Three (track id 2) and One (track id 0).
+    assert_eq!(playlists[beta as usize].track_ids, [2, 0]);
+    let mut set = async |playlist_id: u32, track_ids: Vec<u32>| {
+        library
+            .set_playlist_tracks(SetPlaylistTracksRequest {
+                playlist_id,
+                track_ids,
+            })
+            .await
+    };
+
+    // Added, put in another order, taken out, and a track listed twice is in it once.
+    let edited = set(beta, vec![1, 0, 1]).await.unwrap().into_inner();
+    assert_eq!(edited.playlist_id, None);
+    assert_eq!(edited.playlists[beta as usize].track_ids, [1, 0]);
+    let edited = set(alpha, vec![2, 1]).await.unwrap().into_inner();
+    assert_eq!(edited.playlists[alpha as usize].track_ids, [2, 1]);
+    assert_eq!(edited.playlists[beta as usize].track_ids, [1, 0]);
+    let edited = set(beta, vec![]).await.unwrap().into_inner();
+    assert!(edited.playlists[beta as usize].track_ids.is_empty());
+
+    // An unknown track or playlist changes nothing.
+    assert_eq!(code(set(alpha, vec![0, 99]).await), Code::NotFound);
+    assert_eq!(code(set(99, vec![0]).await), Code::NotFound);
+    let playlists = library
+        .list_playlists(ListPlaylistsRequest {})
+        .await
+        .unwrap()
+        .into_inner()
+        .playlists;
+    assert_eq!(playlists[alpha as usize].track_ids, [2, 1]);
     assert_eq!(std::fs::read(&source).unwrap(), source_before);
 }
 

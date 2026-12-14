@@ -1,0 +1,18 @@
+[package]
+name = "open-engine-mcp"
+version.workspace = true
+edition.workspace = true
+description = "Open Engine Lib's MCP server: lets an AI assistant read and edit an Engine DJ library through the backend, over stdio"
+
+[dependencies]
+dirs = "7.0.0"
+getrandom = "0.4.3"
+open-engine-api = { path = "../api" }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "io-std", "io-util", "time"] }
+toml = "1.1.8"
+tonic = "0.14.6"
+
+[dev-dependencies]
+rusqlite = { version = "0.40.2", features = ["bundled"] }

@@ -27,6 +27,8 @@ env:
   # audio one, which has to sit next to the backend.
   BACKEND: open-engine-backend
   AUDIO: open-engine-audio
+  # The MCP server for AI assistants, which starts the backend and so sits next to it too.
+  MCP: open-engine-mcp
 
 jobs:
   build-linux:
@@ -58,7 +60,7 @@ jobs:
         run: |
           name="$BIN-$TAG-linux-x86_64"
           mkdir "$name"
-          cp "target/release/$BIN" "target/release/$BACKEND" "target/release/$AUDIO" LICENSE README.md "$name/"
+          cp "target/release/$BIN" "target/release/$BACKEND" "target/release/$AUDIO" "target/release/$MCP" LICENSE README.md "$name/"
           tar -czf "$name.tar.gz" "$name"
 
       - uses: actions/upload-artifact@v4
@@ -139,7 +141,7 @@ jobs:
         run: |
           name="$BIN-$TAG-windows-x86_64"
           mkdir "$name"
-          cp "target/release/$BIN.exe" "target/release/$BACKEND.exe" "target/release/$AUDIO.exe" LICENSE README.md "$name/"
+          cp "target/release/$BIN.exe" "target/release/$BACKEND.exe" "target/release/$AUDIO.exe" "target/release/$MCP.exe" LICENSE README.md "$name/"
           7z a "$name.zip" "$name"
 
       - uses: actions/upload-artifact@v4

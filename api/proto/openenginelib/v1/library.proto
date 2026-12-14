@@ -165,6 +165,17 @@ service LibraryService {
   // smart playlist (its tracks come from its rules), FAILED_PRECONDITION if no library is
   // open or it is a folder of music.
   rpc RemoveTrackFromPlaylist(RemoveTrackFromPlaylistRequest) returns (PlaylistsEdited);
+  // Makes the tracks of an ordinary playlist exactly `track_ids`, in that order: tracks that
+  // are in it already keep their entries, the others get new ones, and the tracks it has that
+  // are not listed are taken out. A track listed twice is in it once, at its first place.
+  // Tracks without an origin (Engine's `originDatabaseUuid` and `originTrackId`, which a
+  // playlist entry names its track by) can't be in a playlist and are left out. The tracks
+  // stay in the library. Playlist ids don't change; the answer is as for the other playlist
+  // edits (`playlist_id` unset). The source is not touched until `SyncToSource`.
+  // Errors: FAILED_PRECONDITION if no library is open or it is a folder of music, NOT_FOUND
+  // for an unknown playlist or track id (nothing changes then), INVALID_ARGUMENT for a smart
+  // playlist (its tracks come from its rules), INTERNAL if the database can't be written.
+  rpc SetPlaylistTracks(SetPlaylistTracksRequest) returns (PlaylistsEdited);
   // The folder that all saved origins are in (whole folders in common, so `/a/b` and
   // `/a/c` give `/a`; `/` if they only share the root) and how many origins there are.
   // Empty and 0 if none is saved. Nothing changes.
@@ -453,6 +464,12 @@ message RemoveTrackFromPlaylistRequest {
   // As in `DeletePlaylist`: an index into the playlists `ListPlaylists` gives.
   uint32 playlist_id = 1;
   uint32 track_id = 2;
+}
+message SetPlaylistTracksRequest {
+  // As in `DeletePlaylist`: an index into the playlists `ListPlaylists` gives.
+  uint32 playlist_id = 1;
+  // `Track.id`s, in the order the playlist is to have them.
+  repeated uint32 track_ids = 2;
 }
 
 message RemoveStreamingTracksRequest {}

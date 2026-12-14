@@ -11,6 +11,8 @@ Open the app and choose **Open library…**, then pick the `Engine Library` fold
 
 The app never works on your library in place: it copies the databases to a cache (`~/.cache/open-engine-lib`) and reads that. Your music files are played where they are. It is split into a UI, a library process and an audio process that talk over gRPC, see [docs/architecture.md](docs/architecture.md).
 
+**AI assistants (MCP):** `open-engine-mcp` is an MCP server that lets Claude or another assistant search your library, build playlists and smart playlists, rate tracks, set cues and loops, analyse and play tracks, and save the changes to the library when you ask it to. Add it to Claude Code with `claude mcp add open-engine-lib -- /path/to/open-engine-mcp`. It works on a working copy of its own, separate from the app's; see [docs/mcp.md](docs/mcp.md).
+
 ## Configuration
 
 Settings (light/dark theme, the English/German UI language, how the waveform is colored (mono, RGB, 3-band stacked or spectrum, also switchable from a menu next to the waveform) and how tall each frequency band is drawn, and whether the last library is reopened at startup, and with it the playlist, song and position) can be changed on the Settings page. They are kept in profiles, as in iron-file: each is a file in `~/.config/open-engine-lib/profiles/` (or one of the system, see below), the Settings page says which one is in use and makes new ones, and a profile can take what it does not set from another (`base_profile = "/path/to/other.toml"`). Settings from before profiles are moved into a profile called Default.

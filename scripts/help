@@ -13,7 +13,8 @@ Developer commands (scripts/ is on PATH via .envrc):
 
 Cargo shortcuts:
 
-  cargo build           Build the UI, the backend and the audio process (all are needed to run)
+  cargo build           Build the UI, the backend, the audio process and the MCP server
+                        (the first three are needed to run the app)
   cargo run             Run the UI (debug); build the backend first
   cargo test --workspace  Run all tests (UI, backend, gRPC end to end)
   cargo check           Type-check

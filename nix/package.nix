@@ -81,6 +81,7 @@ rustPlatform.buildRustPackage {
       ../src
       ../api
       ../backend
+      ../mcp
       ../locales
       ../packaging
       ../vendor

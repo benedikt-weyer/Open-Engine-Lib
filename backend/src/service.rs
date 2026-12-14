@@ -646,6 +646,21 @@ impl LibraryService for Service {
         .await
     }
 
+    async fn set_playlist_tracks(
+        &self,
+        request: Request<api::SetPlaylistTracksRequest>,
+    ) -> Result<Response<api::PlaylistsEdited>, Status> {
+        let library = self.engine_library()?;
+        let request = request.into_inner();
+        let tracks: Vec<usize> = request.track_ids.iter().map(|&id| id as usize).collect();
+        playlists_edited(library, move |library| {
+            library
+                .set_playlist_tracks(request.playlist_id as usize, &tracks)
+                .map(|()| None)
+        })
+        .await
+    }
+
     async fn get_origin_prefix(
         &self,
         _: Request<api::GetOriginPrefixRequest>,
