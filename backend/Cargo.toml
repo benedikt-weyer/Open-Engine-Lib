@@ -44,6 +44,7 @@ tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "s
 tokio-stream = "0.1.19"
 toml = "1.1.8"
 tonic = "0.14.6"
+ebur128 = "0.1.11"
 
 # The audio process listens to MIDI controllers through the ALSA sequencer (`src/audio/midi.rs`).
 [target.'cfg(target_os = "linux")'.dependencies]

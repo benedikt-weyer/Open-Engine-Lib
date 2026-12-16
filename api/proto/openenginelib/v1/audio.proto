@@ -34,6 +34,15 @@ service AudioService {
   // Errors: INVALID_ARGUMENT for split points or gains out of range, NOT_FOUND if there is
   // no file at `path` or at `fallback_path`, INTERNAL if it can't be decoded.
   rpc AnalyzeWaveform(AnalyzeWaveformRequest) returns (AnalyzeWaveformResponse);
+  // The character of an audio file: its energy, 1 to 10 (a fixed formula of its loudness,
+  // spectral flux and tempo and of Essentia models' arousal, aggressiveness, engagement and
+  // relaxedness), and whether it has vocals (Essentia's voice/instrumental model). Takes a
+  // few seconds. See docs/architecture.md.
+  // Errors: NOT_FOUND if there is no file at `path` or at `fallback_path`,
+  // FAILED_PRECONDITION if the Essentia models or ONNX Runtime are not installed (the message
+  // says where they are looked for), INVALID_ARGUMENT for a track too short to say, INTERNAL
+  // if it can't be decoded or a model fails.
+  rpc AnalyzeCharacter(AudioAnalyzeCharacterRequest) returns (AudioCharacter);
   // The messages of the MIDI controllers that are connected, and which ones are, until the
   // call is dropped (which is also when the process stops listening). The audio process
   // only reports what the hardware sends; what it means is for the library process to say.
@@ -88,6 +97,32 @@ message AudioStemsProgress {
 }
 
 message AudioStemsDone {}
+
+message AudioAnalyzeCharacterRequest {
+  string path = 1;
+  // As in `QueueEntry`.
+  string fallback_path = 2;
+  // The tempo the library has for the track, if it has one (part of the energy).
+  optional double bpm = 3;
+}
+
+message AudioCharacter {
+  // 1 to 10.
+  uint32 energy = 1;
+  // The average of the standardised features the energy is made of.
+  double score = 2;
+  bool vocal = 3;
+  // How much of the track the voice model hears a voice in, 0 to 1.
+  double voice = 4;
+  // The features: integrated loudness (LUFS; unset for silence), mean spectral flux, and the
+  // models' means over the track (arousal 1 to 9, the others 0 to 1).
+  optional double loudness = 5;
+  double flux = 6;
+  double arousal = 7;
+  double aggressive = 8;
+  double engagement = 9;
+  double relaxed = 10;
+}
 
 message AudioAnalyzeTrackRequest {
   string path = 1;

@@ -93,6 +93,14 @@ service LibraryService {
   // NOT_FOUND for an unknown track id (nothing changes then), INVALID_ARGUMENT for an
   // energy above 10, INTERNAL if the database can't be written.
   rpc SetTrackTags(SetTrackTagsRequest) returns (SetTrackTagsResponse);
+  // Finds the energy and whether there are vocals of tracks from their audio (the audio
+  // process's `AnalyzeCharacter`, one track after the other) and writes them like
+  // `SetTrackTags`: only fields a track does not have yet, unless `overwrite`. A track that
+  // can't be analysed (no file, too short) is reported in its entry and the others go on.
+  // Errors: FAILED_PRECONDITION if no library is open, it is a folder of music, or the models
+  // or ONNX Runtime are not installed (nothing more is tried then), NOT_FOUND for an unknown
+  // track id, INTERNAL if the database can't be written.
+  rpc DetectTrackTags(DetectTrackTagsRequest) returns (DetectTrackTagsResponse);
   // Adds a smart playlist to the working copy, in the ordinary playlist `parent_id` or at
   // the top level, after the smart playlists that are there. Playlist ids after it change:
   // the answer has the new list of playlists. The source is not touched until `SyncToSource`.
@@ -473,6 +481,35 @@ message SetTrackTagsResponse {
   // The tracks of the request as they are now.
   repeated TrackTagState tracks = 3;
 }
+message DetectTrackTagsRequest {
+  // `Track.id`s.
+  repeated uint32 track_ids = 1;
+  // Replace fields the tracks have already.
+  bool overwrite = 2;
+}
+message DetectedTrack {
+  uint32 track_id = 1;
+  // Why the track could not be analysed; the rest is unset then.
+  optional string error = 2;
+  uint32 energy = 3;
+  bool vocal = 4;
+  // How much of the track has a voice, 0 to 1.
+  double voice = 5;
+  // The energy before it was put on the scale (the average of the standardised features).
+  double score = 6;
+  // Its comment changed.
+  bool written = 7;
+}
+message DetectTrackTagsResponse {
+  // How many tracks' comments changed.
+  uint32 changed = 1;
+  repeated DetectedTrack detected = 2;
+  // The tracks of the request as they are now.
+  repeated TrackTagState tracks = 3;
+  // All playlists as `ListPlaylists` answers now (smart playlists can have other tracks).
+  repeated Playlist playlists = 4;
+}
+
 // A track's comment and Open Engine Lib's fields in it, as in `Track`.
 message TrackTagState {
   uint32 track_id = 1;

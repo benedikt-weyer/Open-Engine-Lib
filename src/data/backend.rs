@@ -22,24 +22,25 @@ use open_engine_api::v1::{
     AnalysisOrigin as AnalysisOriginState, AnalyzeTrackRequest, AnalyzeTrackResponse,
     BeginScratchRequest, CancelLearnRequest, ClearBindingRequest, CloseLibraryRequest,
     ControllerAction, ControllerState, CreatePlaylistRequest, CreateProfileRequest,
-    CreateSmartPlaylistRequest, DeletePlaylistRequest, DeleteProfileRequest, EndScratchRequest,
-    GetAlbumArtRequest, GetCuesRequest, GetInfoRequest, GetLibraryStatusRequest,
-    GetLibrarySyncDiffRequest, GetLibrarySyncDiffResponse, GetLoopsRequest, GetOriginPrefixRequest,
-    GetOriginPrefixResponse, GetProgressRequest, GetSyncDiffRequest, GetSyncDiffResponse,
-    GetWaveformRequest, ImportFolderRequest, ImportFolderResponse, LearnRequest,
-    ListPlaylistsRequest, ListTracksRequest, MigrateOriginsRequest, MigrateOriginsResponse,
-    MovePlaylistRequest, MoveScratchRequest, MoveTrackInPlaylistRequest, NameOrder, NextRequest,
-    OpenLibraryRequest, OpenLocalFolderRequest, OperationProgress, PlayRequest, PlaybackStatus,
-    PreviewFolderImportRequest, PreviousRequest, PullFromSourceRequest, PullFromSourceResponse,
-    RemoveStreamingTracksRequest, RemoveStreamingTracksResponse, RemoveTrackFromPlaylistRequest,
-    RemoveTracksRequest, RemoveTracksResponse, RenamePlaylistRequest, RenameProfileRequest,
-    RepairLibraryRequest, RepairLibraryResponse, ReplaceOriginPrefixRequest,
-    ReplaceOriginPrefixResponse, SaveLibraryAsRequest, SeekRequest, SelectProfileRequest,
-    SetControllerEnabledRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
-    SetPosition as SetPositionState, SetRatingRequest, SetTrackTagsRequest, SmartRules,
-    SoundSwitchState, StopRequest, SyncToLibraryRequest, SyncToLibraryResponse,
-    SyncToSourceRequest, SyncToSourceResponse, TogglePauseRequest, TrackTagState,
-    UpdateSmartPlaylistRequest, Vocal as VocalState, WatchControllerRequest,
+    CreateSmartPlaylistRequest, DeletePlaylistRequest, DeleteProfileRequest,
+    DetectTrackTagsRequest, EndScratchRequest, GetAlbumArtRequest, GetCuesRequest, GetInfoRequest,
+    GetLibraryStatusRequest, GetLibrarySyncDiffRequest, GetLibrarySyncDiffResponse,
+    GetLoopsRequest, GetOriginPrefixRequest, GetOriginPrefixResponse, GetProgressRequest,
+    GetSyncDiffRequest, GetSyncDiffResponse, GetWaveformRequest, ImportFolderRequest,
+    ImportFolderResponse, LearnRequest, ListPlaylistsRequest, ListTracksRequest,
+    MigrateOriginsRequest, MigrateOriginsResponse, MovePlaylistRequest, MoveScratchRequest,
+    MoveTrackInPlaylistRequest, NameOrder, NextRequest, OpenLibraryRequest, OpenLocalFolderRequest,
+    OperationProgress, PlayRequest, PlaybackStatus, PreviewFolderImportRequest, PreviousRequest,
+    PullFromSourceRequest, PullFromSourceResponse, RemoveStreamingTracksRequest,
+    RemoveStreamingTracksResponse, RemoveTrackFromPlaylistRequest, RemoveTracksRequest,
+    RemoveTracksResponse, RenamePlaylistRequest, RenameProfileRequest, RepairLibraryRequest,
+    RepairLibraryResponse, ReplaceOriginPrefixRequest, ReplaceOriginPrefixResponse,
+    SaveLibraryAsRequest, SeekRequest, SelectProfileRequest, SetControllerEnabledRequest,
+    SetCuesRequest, SetGenreRequest, SetLoopsRequest, SetPosition as SetPositionState,
+    SetRatingRequest, SetTrackTagsRequest, SmartRules, SoundSwitchState, StopRequest,
+    SyncToLibraryRequest, SyncToLibraryResponse, SyncToSourceRequest, SyncToSourceResponse,
+    TogglePauseRequest, TrackTagState, UpdateSmartPlaylistRequest, Vocal as VocalState,
+    WatchControllerRequest,
 };
 use open_engine_api::{API_VERSION, AUTHORIZATION, LIBRARY_SLOT, LISTENING_PREFIX, TOKEN_ENV};
 use tonic::metadata::MetadataValue;
@@ -768,6 +769,42 @@ pub struct TagEdit {
 /// Changes Open Engine Lib's fields (energy, set position, vocal) of tracks in the working
 /// copy: the playlists as they are then (smart playlists can follow the comment), and the
 /// fields of the tracks as they are now, with the days they changed.
+/// Finds the energy and the vocals of tracks from their audio and writes the fields they don't
+/// have yet: the playlists then, the tracks' fields as they are now, and why tracks could not
+/// be analysed (if any could not).
+pub async fn detect_track_tags(
+    mut backend: Backend,
+    library: Arc<Library>,
+    track_ids: Vec<u32>,
+) -> Result<(TagsSet, Vec<String>), String> {
+    let answer = backend
+        .library
+        .detect_track_tags(DetectTrackTagsRequest {
+            track_ids,
+            overwrite: false,
+        })
+        .await
+        .map_err(describe)?
+        .into_inner();
+    let errors = answer
+        .detected
+        .iter()
+        .filter_map(|found| found.error.clone())
+        .collect();
+    let tags = answer
+        .tracks
+        .iter()
+        .map(|state| (state.track_id, tags_from(state)))
+        .collect();
+    Ok((
+        (
+            playlists_from(answer.playlists, |id| library.track_index(id)),
+            tags,
+        ),
+        errors,
+    ))
+}
+
 /// What `set_track_tags` answers: the playlists, and the tracks' fields by track id.
 pub type TagsSet = (Vec<Playlist>, Vec<(u32, Tags)>);
 

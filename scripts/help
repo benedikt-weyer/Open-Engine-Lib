@@ -9,6 +9,8 @@ Developer commands (scripts/ is on PATH via .envrc):
   run-optimized [path]  The same as a release build (slow to build, smooth to run)
   fetch-models          Download the weights of Beat This! into models/ (needed to analyse
                         tracks; `run` and `run-optimized` use them from there)
+  fetch-essentia-models Download the Essentia models (CC BY-NC-SA 4.0, not shipped) that
+                        "Detect energy and vocals" needs into ~/.local/share/open-engine-lib
   help                  Show this list
 
 Cargo shortcuts:

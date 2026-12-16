@@ -10,12 +10,13 @@ use std::path::PathBuf;
 use open_engine_api::CUE_PAD_COLORS;
 use open_engine_api::v1::{
     AnalyzeTrackRequest, CloseLibraryRequest, CreatePlaylistRequest, CreateSmartPlaylistRequest,
-    Cue, DeletePlaylistRequest, GetCuesRequest, GetLibraryStatusRequest, GetLibrarySyncDiffRequest,
-    GetLoopsRequest, GetStatusRequest, GetSyncDiffRequest, ListPlaylistsRequest, ListTracksRequest,
-    Loop, MovePlaylistRequest, OpenLibraryRequest, OpenLocalFolderRequest, PlayRequest, Playlist,
-    PullFromSourceRequest, RenamePlaylistRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
-    SetPlaylistTracksRequest, SetPosition, SetRatingRequest, SetTrackTagsRequest, SmartRule,
-    SmartRules, StopRequest, SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
+    Cue, DeletePlaylistRequest, DetectTrackTagsRequest, GetCuesRequest, GetLibraryStatusRequest,
+    GetLibrarySyncDiffRequest, GetLoopsRequest, GetStatusRequest, GetSyncDiffRequest,
+    ListPlaylistsRequest, ListTracksRequest, Loop, MovePlaylistRequest, OpenLibraryRequest,
+    OpenLocalFolderRequest, PlayRequest, Playlist, PullFromSourceRequest, RenamePlaylistRequest,
+    SetCuesRequest, SetGenreRequest, SetLoopsRequest, SetPlaylistTracksRequest, SetPosition,
+    SetRatingRequest, SetTrackTagsRequest, SmartRule, SmartRules, StopRequest,
+    SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
     UpdateSmartPlaylistRequest, Vocal,
 };
 use serde::Deserialize;
@@ -121,6 +122,7 @@ impl Session {
             "set_rating" => self.set_rating(args).await,
             "set_genre" => self.set_genre(args).await,
             "set_track_tags" => self.set_track_tags(args).await,
+            "detect_track_tags" => self.detect_track_tags(args).await,
             "list_genres" => self.list_genres(args).await,
             "sync_to_library" => self.sync_to_library(args).await,
             "set_cues" => self.set_cues(args).await,
@@ -691,6 +693,79 @@ impl Session {
         }))
     }
 
+    async fn detect_track_tags(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let overwrite = args.opt_bool("overwrite")?.unwrap_or(false);
+        let limit = args.opt_u32("limit")?.unwrap_or(100).clamp(1, 500) as usize;
+        let tracks = list_tracks(&mut client).await?;
+        let wanted: Vec<u32> = match (
+            args.opt_u32_list("track_ids")?,
+            args.opt_u32("playlist_id")?,
+        ) {
+            (Some(ids), None) => ids,
+            (None, Some(id)) => {
+                let playlists = list_playlists(&mut client).await?;
+                playlist(&playlists, id)?.track_ids.clone()
+            }
+            _ => return Err("give track_ids or playlist_id".into()),
+        };
+        // Tracks that have both fields already are left out, unless they are to be replaced;
+        // streaming tracks have no file to analyse.
+        let todo: Vec<u32> = wanted
+            .iter()
+            .copied()
+            .filter(|&id| {
+                tracks.get(id as usize).is_some_and(|track| {
+                    !track.streaming
+                        && (overwrite
+                            || track.energy.is_none()
+                            || track.vocal() == Vocal::Unspecified)
+                })
+            })
+            .collect();
+        let (now, later) = todo.split_at(todo.len().min(limit));
+        let done = client
+            .detect_track_tags(DetectTrackTagsRequest {
+                track_ids: now.to_vec(),
+                overwrite,
+            })
+            .await?
+            .into_inner();
+        let detected: Vec<Value> = done
+            .detected
+            .iter()
+            .map(|found| {
+                let title = tracks
+                    .get(found.track_id as usize)
+                    .map(|track| track.title.clone())
+                    .unwrap_or_default();
+                match &found.error {
+                    Some(error) => json!({"id": found.track_id, "title": title, "error": error}),
+                    None => json!({
+                        "id": found.track_id,
+                        "title": title,
+                        "energy": found.energy,
+                        "vocal": if found.vocal { "yes" } else { "no" },
+                        "voice_share": round2(found.voice),
+                        "written": found.written,
+                    }),
+                }
+            })
+            .collect();
+        Ok(json!({
+            "analysed": now.len(),
+            "comments_changed": done.changed,
+            "remaining": later.len(),
+            "skipped_already_set": wanted.len() - todo.len(),
+            "tracks": detected,
+            "note": if later.is_empty() {
+                "written to the working copy; save_changes writes it to the library"
+            } else {
+                "call again with the same arguments for the remaining tracks"
+            },
+        }))
+    }
+
     async fn list_genres(&mut self, args: &Args<'_>) -> Outcome {
         let mut client = self.library(args).await?;
         let tracks = list_tracks(&mut client).await?;
@@ -1175,6 +1250,10 @@ fn note_left_out(answer: &mut Value, wanted: usize, got: usize) {
 
 fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
+}
+
+fn round2(value: f64) -> f64 {
+    (value * 100.0).round() / 100.0
 }
 
 fn minutes(seconds: u32) -> String {
@@ -1878,6 +1957,21 @@ pub fn definitions() -> Vec<Value> {
                 "vocal": {"type": "string", "enum": ["yes", "no", "none"], "description": "yes: vocal, no: instrumental, none: clears it."},
             }),
             required: &["track_ids"],
+            read_only: false,
+            destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "detect_track_tags",
+            title: "Detect energy and vocals",
+            description: "Analyses tracks' audio for their energy (1 to 10, a fixed formula of loudness, spectral flux, tempo and Essentia models' arousal, aggressiveness, engagement and relaxedness) and whether they have vocals (Essentia's voice/instrumental model), and writes them like set_track_tags: only fields a track does not have yet, unless overwrite. About two seconds a track; at most `limit` tracks a call (tracks that have both fields are skipped), so call again while `remaining` is above 0. Needs the Essentia models (CC BY-NC-SA 4.0) in the models folder.",
+            properties: json!({
+                "track_ids": ids("The tracks."),
+                "playlist_id": {"type": "integer", "description": "Instead of track_ids: the tracks of this playlist."},
+                "overwrite": {"type": "boolean", "description": "Replace energy and vocal a track has already. Default false."},
+                "limit": {"type": "integer", "description": "Tracks to analyse in this call; default 100, at most 500."},
+            }),
+            required: &[],
             read_only: false,
             destructive: false,
             library: true,

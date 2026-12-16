@@ -212,6 +212,8 @@ pub struct Strings {
     pub genre_save: String,
     pub genre_failed: String,
     pub track_menu_tags: String,
+    pub track_menu_detect_tags: String,
+    pub tags_detect_failed: String,
     pub tags_heading: String,
     pub tags_for: String,
     pub tags_energy: String,

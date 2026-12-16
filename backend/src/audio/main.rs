@@ -12,6 +12,7 @@
 //!   gone.
 
 mod analysis;
+mod character;
 mod engine;
 mod midi;
 mod overview;

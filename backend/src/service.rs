@@ -495,6 +495,105 @@ impl LibraryService for Service {
         .map_err(edit_status)
     }
 
+    async fn detect_track_tags(
+        &self,
+        request: Request<api::DetectTrackTagsRequest>,
+    ) -> Result<Response<api::DetectTrackTagsResponse>, Status> {
+        let library = self.engine_library()?;
+        let request = request.into_inner();
+        if let Some(&id) = request
+            .track_ids
+            .iter()
+            .find(|&&id| id as usize >= library.tracks.len())
+        {
+            return Err(Status::not_found(format!("unknown track id {id}")));
+        }
+        let mut audio = self.audio()?;
+        // Where the files were saved from, for tracks whose file is not where the library
+        // says. (Read from the database: not on the async threads.)
+        let origins = {
+            let library = Arc::clone(&library);
+            tokio::task::spawn_blocking(move || library.origins())
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?
+        };
+
+        let mut detected = Vec::with_capacity(request.track_ids.len());
+        let mut changed = 0;
+        for &id in &request.track_ids {
+            let index = id as usize;
+            let track = &library.tracks[index];
+            let failed = |error: String| api::DetectedTrack {
+                track_id: id,
+                error: Some(error),
+                ..Default::default()
+            };
+            if track.streaming {
+                detected.push(failed("a streaming track has no file here".into()));
+                continue;
+            }
+            let found = audio
+                .analyze_character(api::AudioAnalyzeCharacterRequest {
+                    path: track.path.display().to_string(),
+                    fallback_path: track
+                        .origin_key
+                        .as_ref()
+                        .and_then(|key| origins.get(key))
+                        .cloned()
+                        .unwrap_or_default(),
+                    bpm: library.analysed_bpm(index).or(track.bpm),
+                })
+                .await;
+            let found = match found {
+                Ok(found) => found.into_inner(),
+                // No models or no ONNX Runtime: no other track will do better.
+                Err(status) if status.code() == tonic::Code::FailedPrecondition => {
+                    return Err(status);
+                }
+                Err(status) => {
+                    detected.push(failed(status.message().to_owned()));
+                    continue;
+                }
+            };
+            let library = Arc::clone(&library);
+            let overwrite = request.overwrite;
+            let energy = found.energy.clamp(1, 10) as u8;
+            let vocal = found.vocal;
+            let written = tokio::task::spawn_blocking(move || {
+                let tags = track_tags::read(&library.comment(index)).tags;
+                let edit = TagEdit {
+                    energy: (overwrite || tags.energy.is_none()).then_some(Some(energy)),
+                    position: None,
+                    vocal: (overwrite || tags.vocal.is_none()).then_some(Some(vocal)),
+                };
+                library.set_track_tags(&[index], &edit)
+            })
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?
+            .map_err(edit_status)?;
+            changed += written;
+            detected.push(api::DetectedTrack {
+                track_id: id,
+                error: None,
+                energy: found.energy,
+                vocal: found.vocal,
+                voice: found.voice,
+                score: found.score,
+                written: written > 0,
+            });
+        }
+        Ok(Response::new(api::DetectTrackTagsResponse {
+            changed: changed as u32,
+            detected,
+            tracks: request
+                .track_ids
+                .iter()
+                .map(|&id| tag_state(id, library.comment(id as usize)))
+                .collect(),
+            playlists: playlist_messages(&library),
+        }))
+    }
+
     async fn create_smart_playlist(
         &self,
         request: Request<api::CreateSmartPlaylistRequest>,

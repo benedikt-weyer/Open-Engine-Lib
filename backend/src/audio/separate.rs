@@ -48,7 +48,7 @@ fn onnxruntime() -> PathBuf {
 }
 
 /// ONNX Runtime, loaded once per process.
-fn runtime() -> Result<&'static ort::environment::Environment, String> {
+pub(crate) fn runtime() -> Result<&'static ort::environment::Environment, String> {
     static RUNTIME: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
         std::sync::OnceLock::new();
     RUNTIME

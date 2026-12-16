@@ -504,6 +504,9 @@ pub enum Message {
     TagsConfirm,
     TagsCancel,
     TagsSet(Result<backend::TagsSet, String>),
+    /// The track menu's "Detect energy and vocals": analyses the track's audio.
+    TrackMenuDetectTags,
+    TagsDetected(Result<(backend::TagsSet, Vec<String>), String>),
     TrackRemovedFromPlaylist(Result<backend::PlaylistsEdited, String>),
     TracksRemoved(Result<open_engine_api::v1::RemoveTracksResponse, String>),
     /// The button that removes the streaming songs: the first press asks to be pressed again.
@@ -1878,6 +1881,8 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::TagsConfirm
         | Message::TagsCancel
         | Message::TagsSet(..)
+        | Message::TrackMenuDetectTags
+        | Message::TagsDetected(..)
         | Message::TrackRemovedFromPlaylist(..)
         | Message::TracksRemoved(..) => handlers::track_menu::handle(state, message),
         Message::MigrateOrigins

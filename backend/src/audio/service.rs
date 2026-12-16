@@ -15,6 +15,7 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::{Request, Response, Status};
 
 use crate::analysis::{self, Stage};
+use crate::character;
 use crate::engine::{Command, Engine, ErrorKind, QueueItem, State};
 use crate::midi;
 use crate::overview;
@@ -375,6 +376,58 @@ impl AudioService for Service {
         _: Request<api::CloseRequest>,
     ) -> Result<Response<api::PlaybackStatus>, Status> {
         self.command(Command::Close).await
+    }
+
+    async fn analyze_character(
+        &self,
+        request: Request<api::AudioAnalyzeCharacterRequest>,
+    ) -> Result<Response<api::AudioCharacter>, Status> {
+        let request = request.into_inner();
+        let path = resolve(&request.path, &request.fallback_path);
+        if !path.is_file() {
+            return Err(Status::not_found(format!(
+                "there is no file at {}",
+                path.display()
+            )));
+        }
+        let dirs = analysis::model_dirs();
+        let models = character::find_models(&dirs).ok_or_else(|| {
+            Status::failed_precondition(format!(
+                "the Essentia models ({}) are needed in an `{}` folder of one of: {}",
+                character::MODEL_FILES.join(", "),
+                character::FOLDER,
+                dirs.iter()
+                    .map(|dir| dir.display().to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))
+        })?;
+        separate::runtime().map_err(Status::failed_precondition)?;
+        // Decoding and the models take seconds: not on the async threads.
+        let found =
+            tokio::task::spawn_blocking(move || character::analyze(&path, &models, request.bpm))
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?
+                .map_err(|error| {
+                    if error.contains("too short") {
+                        Status::invalid_argument(error)
+                    } else {
+                        Status::internal(error)
+                    }
+                })?;
+        let features = found.features;
+        Ok(Response::new(api::AudioCharacter {
+            energy: u32::from(found.energy),
+            score: found.score,
+            vocal: found.vocal,
+            voice: found.voice,
+            loudness: features.loudness,
+            flux: features.flux,
+            arousal: features.arousal,
+            aggressive: features.aggressive,
+            engagement: features.engagement,
+            relaxed: features.relaxed,
+        }))
     }
 
     async fn analyze_waveform(

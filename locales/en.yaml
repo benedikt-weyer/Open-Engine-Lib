@@ -298,6 +298,8 @@ genre_note: "Smart playlists with rules about the genre follow. The change is ma
 genre_save: Save
 genre_failed: "Could not change the genre: {error}"
 track_menu_tags: Edit energy, set position, vocal…
+track_menu_detect_tags: Detect energy and vocals
+tags_detect_failed: "Could not detect energy and vocals: {error}"
 tags_heading: Energy, set position, vocal
 tags_for: "Track: {title}"
 tags_energy: Energy

@@ -49,6 +49,7 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `set_rating` | Stars for several tracks | `SetRating` |
 | `set_genre`, `list_genres` | Set the genre of tracks (smart playlists follow); the genres in use and how many tracks have each | `SetGenre`, `ListTracks` |
 | `set_track_tags` | Energy (1–10), set position (warmup, build, peak, closer) and vocal, kept as dated `{OEL key:value}` items in the comment (see `docs/engine-library-format.md`) | `SetTrackTags` |
+| `detect_track_tags` | Energy and vocals from the audio (Essentia models, see `docs/architecture.md`), written only where a track has none unless `overwrite`; at most `limit` tracks a call, the rest in later calls | `DetectTrackTags`, `ListTracks` |
 | `set_cues`, `set_loops` | Set or clear pads, keeping the other pads unless `replace_all` | `GetCues`/`SetCues`, `GetLoops`/`SetLoops` |
 | `analyze_track` | Beats, BPM and key, waiting until done | `AnalyzeTrack` |
 | `get_unsaved_changes` | What `save_changes` would write, and whether the library is reachable, in use or changed by someone else | `GetLibraryStatus`, `GetSyncDiff` |

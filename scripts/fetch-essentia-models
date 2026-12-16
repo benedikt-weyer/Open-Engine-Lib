@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Download the Essentia models that "Detect energy and vocals" needs into the user's data
+# folder (`~/.local/share/open-engine-lib/models/essentia`), where the audio process looks for
+# them. The models are by the Music Technology Group (UPF Barcelona) and licensed
+# CC BY-NC-SA 4.0 (non-commercial): they are not part of Open Engine Lib, its releases or its
+# Nix package. See https://essentia.upf.edu/models.html. Needs curl and sha256sum.
+set -euo pipefail
+dir="${XDG_DATA_HOME:-$HOME/.local/share}/open-engine-lib/models/essentia"
+mkdir -p "$dir"
+base=https://essentia.upf.edu/models
+
+echo "The Essentia models are licensed CC BY-NC-SA 4.0 (non-commercial use only)."
+
+get() {
+  local path=$1 sum=$2
+  local name
+  name=$(basename "$path")
+  if [ -f "$dir/$name" ] && echo "$sum  $dir/$name" | sha256sum --check --status; then
+    echo "$name is there"
+    return
+  fi
+  echo "Downloading $name..."
+  curl -fL --retry 3 -o "$dir/$name.part" "$base/$path"
+  echo "$sum  $dir/$name.part" | sha256sum --check --status || {
+    rm -f "$dir/$name.part"
+    echo "$name does not have the expected checksum" >&2
+    exit 1
+  }
+  mv "$dir/$name.part" "$dir/$name"
+}
+
+get feature-extractors/discogs-effnet/discogs-effnet-bsdynamic-1.onnx a280825b334797cf677939db8cd5762c0392aedd0ca6415dbc1cd083f045e43c
+get feature-extractors/musicnn/msd-musicnn-1.onnx 49668ffec47e52e94b96f45930bb46a28a1368d4bdfb5c05378fa834aca616e1
+get classification-heads/deam/deam-msd-musicnn-2.onnx 2cb8f33f188d73fcb651f7c065b049959166c7852f454a59c13e66fe2c092bde
+get classification-heads/mood_aggressive/mood_aggressive-discogs-effnet-1.onnx de36550b5d1660791ad732ed6de6ebfdc3e65dcf50b928b2578ddf103dbfb400
+get classification-heads/engagement/engagement_regression-discogs-effnet-1.onnx 9551a6c162c9803aef5ce4e4d29a2e4fae99b5bfdc95dae9dd8fe5335e0fb567
+get classification-heads/mood_relaxed/mood_relaxed-discogs-effnet-1.onnx 8ba6515a1e5943a72b3b475e3a25fc7a2ff04142c3eaa6aa0716fca371efdfff
+get classification-heads/voice_instrumental/voice_instrumental-discogs-effnet-1.onnx 20155e4c439714b0c45c08644b73c8e12d9dccb173bd4ab9934bf1e5aee837ca
+echo "The models are in $dir"

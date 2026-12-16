@@ -233,6 +233,41 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
                 None => state.backend_error = Some(error),
             },
         },
+        Message::TrackMenuDetectTags => {
+            let Some(menu) = state.track_menu.take() else {
+                return Task::none();
+            };
+            if state.locked() {
+                return Task::none();
+            }
+            let backend = state.backend();
+            if let (LibraryState::Open(browser), Some(backend)) = (&state.library, backend) {
+                return Task::perform(
+                    backend::detect_track_tags(
+                        backend,
+                        Arc::clone(&browser.library),
+                        vec![menu.track],
+                    ),
+                    Message::TagsDetected,
+                );
+            }
+        }
+        Message::TagsDetected(result) => match result {
+            Ok(((playlists, tags), errors)) => {
+                let strings = state.config.effective().language.strings();
+                state.backend_error = errors
+                    .first()
+                    .map(|error| fill(&strings.tags_detect_failed, &[("error", error)]));
+                if let LibraryState::Open(browser) = &mut state.library {
+                    browser.set_track_tags(tags);
+                }
+                state.playlists_changed(playlists, Change::Same, None);
+            }
+            Err(error) => {
+                let strings = state.config.effective().language.strings();
+                state.backend_error = Some(fill(&strings.tags_detect_failed, &[("error", &error)]));
+            }
+        },
         Message::TrackMenuAnalyse | Message::TrackMenuStems => {
             let Some(menu) = state.track_menu.take() else {
                 return Task::none();

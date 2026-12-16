@@ -297,6 +297,8 @@ genre_note: "Smart-Playlists mit Regeln zum Genre passen sich an. Die Änderung 
 genre_save: Speichern
 genre_failed: "Das Genre konnte nicht geändert werden: {error}"
 track_menu_tags: Energie, Set-Position, Gesang bearbeiten …
+track_menu_detect_tags: Energie und Gesang erkennen
+tags_detect_failed: "Energie und Gesang konnten nicht erkannt werden: {error}"
 tags_heading: Energie, Set-Position, Gesang
 tags_for: "Titel: {title}"
 tags_energy: Energie
