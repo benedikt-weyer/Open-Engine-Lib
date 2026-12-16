@@ -24,6 +24,7 @@ use crate::progress::Progress;
 use crate::smartlist::Rules;
 use crate::soundswitch::{Lighting, SoundSwitch};
 use crate::track_analysis::{self, Found};
+use crate::track_tags::{self, TagEdit};
 
 const DATABASE: &str = "Database2/m.db";
 const LIBRARY_DIR: &str = "Engine Library";
@@ -113,6 +114,8 @@ pub enum EditError {
     UnreadableLoops,
     /// The loops are not valid; says what is wrong.
     BadLoop(String),
+    /// Open Engine Lib's fields of a track can't be set that way; says why.
+    BadTags(String),
     /// A streaming track has no audio file to analyse.
     Streaming,
     /// The track has an analysis and the analysis was not asked to replace it.
@@ -152,7 +155,9 @@ impl fmt::Display for EditError {
                 f,
                 "the cues of the track are in a format that is not understood"
             ),
-            EditError::BadCue(reason) | EditError::BadLoop(reason) => write!(f, "{reason}"),
+            EditError::BadCue(reason) | EditError::BadLoop(reason) | EditError::BadTags(reason) => {
+                write!(f, "{reason}")
+            }
             EditError::UnreadableLoops => {
                 write!(
                     f,
@@ -185,6 +190,9 @@ pub struct Track {
     pub artist: String,
     pub album: String,
     pub genre: String,
+    /// Engine's comment, as it was when the library was opened; see `Library::comment` for
+    /// what it is now. Open Engine Lib keeps its own fields in a region of it (`track_tags`).
+    pub comment: String,
     pub bpm: Option<f64>,
     /// Length in whole seconds.
     pub length: Option<u32>,
@@ -264,6 +272,8 @@ pub struct Library {
     ratings: Mutex<HashMap<usize, u32>>,
     /// Genres set since the library was opened, by index in `tracks`.
     genres: Mutex<HashMap<usize, String>>,
+    /// Comments set since the library was opened, by index in `tracks`.
+    comments: Mutex<HashMap<usize, String>>,
     /// A plain folder of music (see `folder`): there is no database behind it, and what
     /// reads or writes one (cues, beatgrids, ratings) finds nothing or refuses.
     folder: bool,
@@ -357,6 +367,7 @@ impl Library {
             legacy_origins: origins::legacy_path(),
             ratings: Mutex::default(),
             genres: Mutex::default(),
+            comments: Mutex::default(),
             folder: true,
             cue_counts: Mutex::new(counts.clone()),
             loop_counts: Mutex::new(counts),
@@ -410,6 +421,7 @@ impl Library {
             legacy_origins: origins::legacy_path(),
             ratings: Mutex::default(),
             genres: Mutex::default(),
+            comments: Mutex::default(),
             folder: false,
             cue_counts: Mutex::new(cue_counts),
             loop_counts: Mutex::new(loop_counts),
@@ -1371,7 +1383,8 @@ impl Library {
     /// playlists are worked out from.
     fn current_tracks(&self) -> Option<Vec<Track>> {
         let genres = self.genres.lock().expect("genres lock");
-        if genres.is_empty() {
+        let comments = self.comments.lock().expect("comments lock");
+        if genres.is_empty() && comments.is_empty() {
             return None;
         }
         let mut tracks = self.tracks.clone();
@@ -1380,7 +1393,77 @@ impl Library {
                 track.genre = genre.clone();
             }
         }
+        for (&index, comment) in comments.iter() {
+            if let Some(track) = tracks.get_mut(index) {
+                track.comment = comment.clone();
+            }
+        }
         Some(tracks)
+    }
+
+    /// The comment of the track at `index` in `tracks`, as it is now.
+    pub fn comment(&self, index: usize) -> String {
+        let set = self
+            .comments
+            .lock()
+            .expect("comments lock")
+            .get(&index)
+            .cloned();
+        set.or_else(|| self.tracks.get(index).map(|track| track.comment.clone()))
+            .unwrap_or_default()
+    }
+
+    /// Changes Open Engine Lib's fields (energy, set position, vocal) of the tracks at
+    /// `indices` in `tracks` in the working copy: the region of their comment is rewritten
+    /// (see `track_tags`; the rest of the comment stays), a field that gets another value is
+    /// dated today (UTC), and the smart playlists are worked out again. Returns how many
+    /// tracks changed. An unknown index changes nothing. The source only gets it when the
+    /// working copy is written to it.
+    pub fn set_track_tags(&self, indices: &[usize], edit: &TagEdit) -> Result<usize, EditError> {
+        if self.folder {
+            return Err(EditError::NotEngine);
+        }
+        if indices.iter().any(|&index| index >= self.tracks.len()) {
+            return Err(EditError::NoSuchTrack);
+        }
+        let connection = self.connection.lock().expect("database lock");
+        let today: String = connection.query_row("SELECT date('now')", [], |row| row.get(0))?;
+        let today = track_tags::Date::from_iso(&today)
+            .ok_or_else(|| EditError::BadTags(format!("today is {today}")))?;
+        let mut changing = Vec::new();
+        for &index in indices {
+            let comment = self.comment(index);
+            let tags = edit
+                .apply(track_tags::read(&comment).tags, today)
+                .map_err(EditError::BadTags)?;
+            let new = track_tags::write(&comment, &tags);
+            if new != comment {
+                changing.push((index, new));
+            }
+        }
+        if changing.is_empty() {
+            return Ok(0);
+        }
+        cache::mark_edited(&self.cache).map_err(EditError::Cache)?;
+        let transaction = connection.unchecked_transaction()?;
+        for (index, comment) in &changing {
+            transaction.execute(
+                "UPDATE Track SET comment = ?1 WHERE id = ?2",
+                (
+                    (!comment.is_empty()).then_some(comment.as_str()),
+                    self.tracks[*index].db_id,
+                ),
+            )?;
+        }
+        transaction.commit()?;
+        {
+            let mut comments = self.comments.lock().expect("comments lock");
+            for (index, comment) in &changing {
+                comments.insert(*index, comment.clone());
+            }
+        }
+        self.reload_playlists(&connection)?;
+        Ok(changing.len())
     }
 
     /// Sets the genre of the tracks at `indices` in `tracks` in the working copy (an empty one
@@ -2089,9 +2172,18 @@ fn load_tracks(
         )
         .is_ok();
     let rating = if has_rating { "rating" } else { "NULL" };
+    let has_comment = connection
+        .query_row(
+            "SELECT 1 FROM pragma_table_info('Track') WHERE name = 'comment'",
+            [],
+            |_| Ok(()),
+        )
+        .is_ok();
+    let comment = if has_comment { "comment" } else { "NULL" };
     let mut statement = connection.prepare(&format!(
         "SELECT id, title, artist, album, genre, bpmAnalyzed, bpm, length, path, \
-                streamingSource, originDatabaseUuid, originTrackId, albumArtId, {rating} \
+                streamingSource, originDatabaseUuid, originTrackId, albumArtId, {rating}, \
+                {comment} \
          FROM Track ORDER BY id"
     ))?;
     // SoundSwitch keeps its projects next to the library folder, on the drive.
@@ -2159,6 +2251,7 @@ fn load_tracks(
             artist: text(2)?,
             album: text(3)?,
             genre: text(4)?,
+            comment: text(14)?,
             bpm,
             length: number(7)?
                 .filter(|length| *length >= 0.0)
@@ -3721,6 +3814,98 @@ mod tests {
         assert!(matches!(
             library.delete_smart_playlist(0),
             Err(EditError::NotSmart)
+        ));
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn track_tags_are_written_to_the_comment_and_smart_playlists_follow() {
+        use crate::track_tags::SetPosition;
+        let (library, cache) = editable_library("track-tags");
+        library
+            .connection
+            .lock()
+            .unwrap()
+            .execute_batch("ALTER TABLE Track ADD COLUMN comment TEXT")
+            .unwrap();
+        let today = {
+            let connection = library.connection.lock().unwrap();
+            let iso: String = connection
+                .query_row("SELECT date('now')", [], |row| row.get(0))
+                .unwrap();
+            let date = track_tags::Date::from_iso(&iso).unwrap();
+            format!("{:02}{:02}{:02}", date.year - 2000, date.month, date.day)
+        };
+        let peak = library
+            .create_smart_playlist(
+                "Peak",
+                &Rules::from_parts(
+                    true,
+                    vec![("comment".into(), "LIKE".into(), "%pos:peak%".into())],
+                )
+                .unwrap(),
+            )
+            .unwrap();
+        assert!(library.playlists()[peak].tracks.is_empty());
+
+        let changed = library
+            .set_track_tags(
+                &[0, 1],
+                &TagEdit {
+                    energy: Some(Some(6)),
+                    position: Some(Some(SetPosition::Peak)),
+                    ..TagEdit::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(changed, 2);
+        let expected = format!("{{OEL energy:6@{today}}} {{OEL pos:peak@{today}}}");
+        assert_eq!(library.comment(0), expected);
+        let stored: String = library
+            .connection
+            .lock()
+            .unwrap()
+            .query_row("SELECT comment FROM Track WHERE id = 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        assert_eq!(stored, expected);
+        assert_eq!(library.playlists()[peak].tracks, [0, 1]);
+        assert!(cache.join("edited").exists());
+
+        // The same again changes nothing; clearing one field leaves the other.
+        let same = TagEdit {
+            energy: Some(Some(6)),
+            ..TagEdit::default()
+        };
+        assert_eq!(library.set_track_tags(&[0], &same).unwrap(), 0);
+        library
+            .set_track_tags(
+                &[1],
+                &TagEdit {
+                    position: Some(None),
+                    vocal: Some(Some(false)),
+                    ..TagEdit::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            library.comment(1),
+            format!("{{OEL energy:6@{today}}} {{OEL vocal:no@{today}}}")
+        );
+        assert_eq!(library.playlists()[peak].tracks, [0]);
+
+        let too_high = TagEdit {
+            energy: Some(Some(11)),
+            ..TagEdit::default()
+        };
+        assert!(matches!(
+            library.set_track_tags(&[0], &too_high),
+            Err(EditError::BadTags(_))
+        ));
+        assert!(matches!(
+            library.set_track_tags(&[99], &same),
+            Err(EditError::NoSuchTrack)
         ));
         let _ = std::fs::remove_dir_all(&cache);
     }

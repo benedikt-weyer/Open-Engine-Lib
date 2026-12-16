@@ -297,6 +297,7 @@ fn track(index: usize, dir: &Path, file: PathBuf, meta: Meta) -> Track {
         artist: meta.artist,
         album: meta.album,
         genre: meta.genre,
+        comment: String::new(),
         bpm: meta.bpm,
         length: meta.seconds,
         relative_path: relative.to_string_lossy().into_owned(),

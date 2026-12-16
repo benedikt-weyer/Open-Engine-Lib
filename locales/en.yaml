@@ -108,6 +108,9 @@ col_genre: Genre
 col_bpm: BPM
 col_length: Length
 col_rating: Rating
+col_energy: Energy
+col_set_position: Set position
+col_vocal: Vocals
 col_lighting: Lighting
 lighting_rendered: "SoundSwitch lighting is rendered ({projects})"
 lighting_analysed: "Analysed in SoundSwitch, but no lighting is rendered"
@@ -294,6 +297,23 @@ genre_known: Genres in this library
 genre_note: "Smart playlists with rules about the genre follow. The change is made in the working copy; “Save changes” writes it to the library. The file's tags are not changed."
 genre_save: Save
 genre_failed: "Could not change the genre: {error}"
+track_menu_tags: Edit energy, set position, vocal…
+tags_heading: Energy, set position, vocal
+tags_for: "Track: {title}"
+tags_energy: Energy
+tags_position: Set position
+tags_vocal: Vocals
+tags_none: Not set
+tags_changed: "changed {date}"
+tags_broken: "The comment has an {OEL …} item that is not valid; saving replaces it."
+tags_note: "Kept in the track's comment as {OEL energy:6} {OEL pos:peak} {OEL vocal:yes}, with the day each changed; the rest of the comment stays. The change is made in the working copy; “Save changes” writes it to the library."
+tags_failed: "Could not change the fields: {error}"
+position_warmup: Warm-up
+position_build: Build
+position_peak: Peak
+position_closer: Closer
+vocal_yes: Vocal
+vocal_no: Instrumental
 track_deleted: "Deleted the track from the library, and {entries} playlist entries."
 origin_migrate_tip: "Saves where each track's file is now as its origin, for tracks that have none yet. Origins are kept in Open Engine Lib's own database, not in the Engine library."
 origin_migrated: "Origins saved: {saved} new, {kept} already known, {skipped} without a file here."
@@ -353,6 +373,8 @@ libsync_origins: "Origins to write: {count}"
 libsync_stars: Set the stars to those of the open library
 libsync_genres: Set the genres to those of the open library
 libsync_genres_reverse: Set the genres to those of the other library
+libsync_tags: Set energy, set position and vocal to those of the open library
+libsync_tags_reverse: Set energy, set position and vocal to those of the other library
 libsync_analysis: "Copy the analysis (beatgrid, tempo, key, waveform) of the open library where it differs"
 libsync_analysis_reverse: "Copy the analysis (beatgrid, tempo, key, waveform) of the other library where it differs"
 libsync_locations: Overwrite the locations (paths) with those of the open library

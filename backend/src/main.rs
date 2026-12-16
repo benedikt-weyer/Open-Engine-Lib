@@ -34,6 +34,7 @@ mod sync;
 mod tag_cache;
 mod track_analysis;
 mod track_sync;
+mod track_tags;
 
 use std::process::ExitCode;
 

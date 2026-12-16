@@ -39,7 +39,7 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `list_recent_libraries` | The libraries the app opened lately (its `recent-libraries.toml`), and whether each can be reached | – |
 | `open_library`, `open_music_folder` | Open an Engine library or a folder of music (read only) | `OpenLibrary`, `OpenLocalFolder` |
 | `list_open_libraries`, `close_library` | Which are open and have unsaved changes; close one | `GetLibraryStatus`, `CloseLibrary` |
-| `search_tracks` | Words in title/artist/album/genre/path, artist, album, genre, BPM range, minimum stars, unanalysed only, without a genre, within a playlist; sorted and paged | `ListTracks`, `ListPlaylists` |
+| `search_tracks` | Words in title/artist/album/genre/path, artist, album, genre, BPM range, minimum stars, unanalysed only, without a genre, energy range, set position, vocal, within a playlist; sorted and paged | `ListTracks`, `ListPlaylists` |
 | `get_track` | Everything about a track, with its cues, loops and playlists | `ListTracks`, `GetCues`, `GetLoops`, `ListPlaylists` |
 | `list_playlists`, `get_playlist` | The tree (paths of titles, smart rules) and one playlist's tracks in order | `ListPlaylists`, `ListTracks` |
 | `create_playlist` | A playlist, optionally in another and with tracks | `CreatePlaylist`, `SetPlaylistTracks` |
@@ -48,6 +48,7 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `create_smart_playlist`, `update_smart_playlist` | Smart playlists from rules (`field`, `condition`, `value`), at the top level or in an ordinary playlist (`parent_id`) | `CreateSmartPlaylist`, `UpdateSmartPlaylist` |
 | `set_rating` | Stars for several tracks | `SetRating` |
 | `set_genre`, `list_genres` | Set the genre of tracks (smart playlists follow); the genres in use and how many tracks have each | `SetGenre`, `ListTracks` |
+| `set_track_tags` | Energy (1–10), set position (warmup, build, peak, closer) and vocal, kept as dated `{OEL key:value}` items in the comment (see `docs/engine-library-format.md`) | `SetTrackTags` |
 | `set_cues`, `set_loops` | Set or clear pads, keeping the other pads unless `replace_all` | `GetCues`/`SetCues`, `GetLoops`/`SetLoops` |
 | `analyze_track` | Beats, BPM and key, waiting until done | `AnalyzeTrack` |
 | `get_unsaved_changes` | What `save_changes` would write, and whether the library is reachable, in use or changed by someone else | `GetLibraryStatus`, `GetSyncDiff` |

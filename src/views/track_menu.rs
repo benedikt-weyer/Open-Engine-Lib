@@ -55,7 +55,7 @@ pub struct Menu {
 
 /// The menu in a layer over the whole window, whose clicks outside the menu close it.
 pub fn layer(menu: &Menu, language: Language) -> Element<'_, Message> {
-    let lines = 2
+    let lines = 3
         + usize::from(menu.playlist.is_some())
         + usize::from(menu.can_analyse)
         + usize::from(menu.analyse_all > 1)
@@ -152,6 +152,11 @@ fn view(menu: &Menu, language: Language) -> Element<'_, Message> {
     items = items.push(item(
         &strings.track_menu_genre,
         Message::TrackMenuGenre,
+        false,
+    ));
+    items = items.push(item(
+        &strings.track_menu_tags,
+        Message::TrackMenuTags,
         false,
     ));
     if menu.playlist.is_some() {

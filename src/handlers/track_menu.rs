@@ -147,6 +147,92 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
                 None => state.backend_error = Some(error),
             },
         },
+        Message::TrackMenuTags => {
+            let Some(menu) = state.track_menu.take() else {
+                return Task::none();
+            };
+            if state.locked() || state.window_open() {
+                return Task::none();
+            }
+            if let LibraryState::Open(browser) = &state.library
+                && let Some(track) = browser.library.track_by_id(menu.track)
+            {
+                state.tags_dialog = Some(tags_dialog::Dialog::new(
+                    track.id,
+                    menu.title,
+                    browser.track_tags(track),
+                ));
+            }
+        }
+        Message::TagsEnergy(energy) => {
+            if let Some(dialog) = state.tags_dialog.as_mut().filter(|dialog| !dialog.busy) {
+                dialog.energy = energy;
+                dialog.error = None;
+            }
+        }
+        Message::TagsPosition(position) => {
+            if let Some(dialog) = state.tags_dialog.as_mut().filter(|dialog| !dialog.busy) {
+                dialog.position = position;
+                dialog.error = None;
+            }
+        }
+        Message::TagsVocal(vocal) => {
+            if let Some(dialog) = state.tags_dialog.as_mut().filter(|dialog| !dialog.busy) {
+                dialog.vocal = vocal;
+                dialog.error = None;
+            }
+        }
+        Message::TagsCancel => {
+            if state
+                .tags_dialog
+                .as_ref()
+                .is_some_and(|dialog| !dialog.busy)
+            {
+                state.tags_dialog = None;
+            }
+        }
+        // The databases are being cloned: a change made now might miss the clone.
+        Message::TagsConfirm if state.locked() => {}
+        Message::TagsConfirm => {
+            let backend = state.backend();
+            if let (Some(dialog), LibraryState::Open(browser)) =
+                (state.tags_dialog.as_mut(), &state.library)
+                && !dialog.busy
+                && dialog.changed()
+            {
+                let Some(backend) = backend else {
+                    return Task::none();
+                };
+                dialog.busy = true;
+                return Task::perform(
+                    backend::set_track_tags(
+                        backend,
+                        Arc::clone(&browser.library),
+                        vec![dialog.track],
+                        dialog.edit(),
+                    ),
+                    Message::TagsSet,
+                );
+            }
+        }
+        Message::TagsSet(result) => match result {
+            Ok((playlists, tags)) => {
+                state.tags_dialog = None;
+                state.backend_error = None;
+                if let LibraryState::Open(browser) = &mut state.library {
+                    browser.set_track_tags(tags);
+                }
+                state.playlists_changed(playlists, Change::Same, None);
+            }
+            Err(error) => match &mut state.tags_dialog {
+                Some(dialog) => {
+                    let strings = state.config.effective().language.strings();
+                    dialog.busy = false;
+                    dialog.error = Some(fill(&strings.tags_failed, &[("error", &error)]));
+                }
+                None => state.backend_error = Some(error),
+            },
+        },
         Message::TrackMenuAnalyse | Message::TrackMenuStems => {
             let Some(menu) = state.track_menu.take() else {
                 return Task::none();

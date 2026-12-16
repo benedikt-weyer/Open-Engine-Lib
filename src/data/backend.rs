@@ -36,9 +36,10 @@ use open_engine_api::v1::{
     RepairLibraryRequest, RepairLibraryResponse, ReplaceOriginPrefixRequest,
     ReplaceOriginPrefixResponse, SaveLibraryAsRequest, SeekRequest, SelectProfileRequest,
     SetControllerEnabledRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
-    SetRatingRequest, SmartRules, SoundSwitchState, StopRequest, SyncToLibraryRequest,
-    SyncToLibraryResponse, SyncToSourceRequest, SyncToSourceResponse, TogglePauseRequest,
-    UpdateSmartPlaylistRequest, WatchControllerRequest,
+    SetPosition as SetPositionState, SetRatingRequest, SetTrackTagsRequest, SmartRules,
+    SoundSwitchState, StopRequest, SyncToLibraryRequest, SyncToLibraryResponse,
+    SyncToSourceRequest, SyncToSourceResponse, TogglePauseRequest, TrackTagState,
+    UpdateSmartPlaylistRequest, Vocal as VocalState, WatchControllerRequest,
 };
 use open_engine_api::{API_VERSION, AUTHORIZATION, LIBRARY_SLOT, LISTENING_PREFIX, TOKEN_ENV};
 use tonic::metadata::MetadataValue;
@@ -49,7 +50,7 @@ use tonic::{Request, Status};
 
 use crate::cues::Cue;
 use crate::loops::Loop;
-use crate::model::{AnalysisOrigin, Kind, Library, Lighting, Playlist, Track};
+use crate::model::{AnalysisOrigin, Kind, Library, Lighting, Playlist, SetPosition, Tags, Track};
 use crate::waveform::{BeatGrid, Marker, Waveform};
 
 /// Overrides where to find the backend executable.
@@ -348,6 +349,17 @@ async fn load_library(
                 AnalysisOriginState::OpenEngineLib => AnalysisOrigin::OpenEngineLib,
                 AnalysisOriginState::Unspecified => AnalysisOrigin::None,
             };
+            let tags = tags_from(&TrackTagState {
+                track_id: track.id,
+                comment: String::new(),
+                energy: track.energy,
+                energy_changed: track.energy_changed.clone(),
+                set_position: track.set_position,
+                set_position_changed: track.set_position_changed.clone(),
+                vocal: track.vocal,
+                vocal_changed: track.vocal_changed.clone(),
+                tags_broken: track.tags_broken,
+            });
             Track {
                 id: track.id,
                 title: track.title,
@@ -375,6 +387,7 @@ async fn load_library(
                 analysis_note: track.analysis_note,
                 origin: track.origin,
                 path: track.path,
+                tags,
             }
         }));
     }
@@ -717,6 +730,93 @@ pub async fn set_genre(
     }))
 }
 
+/// Open Engine Lib's fields of a track as the backend says them.
+fn tags_from(state: &TrackTagState) -> Tags {
+    Tags {
+        energy: state
+            .energy
+            .and_then(|energy| u8::try_from(energy).ok())
+            .filter(|energy| (1..=10).contains(energy)),
+        energy_changed: state.energy_changed.clone(),
+        position: match state.set_position() {
+            SetPositionState::Warmup => Some(SetPosition::Warmup),
+            SetPositionState::Build => Some(SetPosition::Build),
+            SetPositionState::Peak => Some(SetPosition::Peak),
+            SetPositionState::Closer => Some(SetPosition::Closer),
+            SetPositionState::Unspecified => None,
+        },
+        position_changed: state.set_position_changed.clone(),
+        vocal: match state.vocal() {
+            VocalState::Vocal => Some(true),
+            VocalState::Instrumental => Some(false),
+            VocalState::Unspecified => None,
+        },
+        vocal_changed: state.vocal_changed.clone(),
+        broken: state.tags_broken,
+    }
+}
+
+/// A change of Open Engine Lib's fields of tracks: `None` leaves a field as it is,
+/// `Some(None)` clears it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct TagEdit {
+    pub energy: Option<Option<u8>>,
+    pub position: Option<Option<SetPosition>>,
+    pub vocal: Option<Option<bool>>,
+}
+
+/// Changes Open Engine Lib's fields (energy, set position, vocal) of tracks in the working
+/// copy: the playlists as they are then (smart playlists can follow the comment), and the
+/// fields of the tracks as they are now, with the days they changed.
+/// What `set_track_tags` answers: the playlists, and the tracks' fields by track id.
+pub type TagsSet = (Vec<Playlist>, Vec<(u32, Tags)>);
+
+pub async fn set_track_tags(
+    mut backend: Backend,
+    library: Arc<Library>,
+    track_ids: Vec<u32>,
+    edit: TagEdit,
+) -> Result<TagsSet, String> {
+    let position = |position: Option<SetPosition>| -> i32 {
+        match position {
+            Some(SetPosition::Warmup) => SetPositionState::Warmup,
+            Some(SetPosition::Build) => SetPositionState::Build,
+            Some(SetPosition::Peak) => SetPositionState::Peak,
+            Some(SetPosition::Closer) => SetPositionState::Closer,
+            None => SetPositionState::Unspecified,
+        }
+        .into()
+    };
+    let vocal = |vocal: Option<bool>| -> i32 {
+        match vocal {
+            Some(true) => VocalState::Vocal,
+            Some(false) => VocalState::Instrumental,
+            None => VocalState::Unspecified,
+        }
+        .into()
+    };
+    let answer = backend
+        .library
+        .set_track_tags(SetTrackTagsRequest {
+            track_ids,
+            energy: edit.energy.map(|energy| energy.map_or(0, u32::from)),
+            set_position: edit.position.map(position),
+            vocal: edit.vocal.map(vocal),
+        })
+        .await
+        .map_err(describe)?
+        .into_inner();
+    let tags = answer
+        .tracks
+        .iter()
+        .map(|state| (state.track_id, tags_from(state)))
+        .collect();
+    Ok((
+        playlists_from(answer.playlists, |id| library.track_index(id)),
+        tags,
+    ))
+}
+
 fn cues_from(cues: Vec<open_engine_api::v1::Cue>) -> Vec<Cue> {
     cues.into_iter()
         .map(|cue| Cue {
@@ -921,6 +1021,7 @@ pub async fn library_sync_diff(
             skip_playlists: !options.playlists,
             sync_stars: options.stars,
             sync_genres: options.genres,
+            sync_track_tags: options.track_tags,
             sync_locations: options.locations,
             copy_tracks: options.copy_tracks,
             copy_stems: options.copy_stems,
@@ -947,6 +1048,7 @@ pub async fn sync_to_library(
             skip_playlists: !options.playlists,
             sync_stars: options.stars,
             sync_genres: options.genres,
+            sync_track_tags: options.track_tags,
             sync_locations: options.locations,
             copy_tracks: options.copy_tracks,
             copy_stems: options.copy_stems,

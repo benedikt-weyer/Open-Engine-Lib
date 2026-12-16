@@ -33,6 +33,10 @@ pub struct Options {
     pub stars: bool,
     /// The other library's genres become those of the open library.
     pub genres: bool,
+    /// The other library's tracks get Open Engine Lib's fields (energy, set position, vocal,
+    /// with their dates) of the open library's: the `{OEL …}` items of their comments are
+    /// set, the rest of their comments stays.
+    pub track_tags: bool,
     /// The other library's track paths become the open library's, as they are written.
     pub locations: bool,
     /// The audio files are copied into `Engine-Tracks` and the paths lead there (instead of
@@ -52,6 +56,7 @@ impl Options {
     pub fn any(self) -> bool {
         self.stars
             || self.genres
+            || self.track_tags
             || self.locations
             || self.copy_tracks
             || self.copy_stems
@@ -361,6 +366,7 @@ pub fn sync(
     let own = columns(&connection, "Track", "main")?;
     let theirs = columns(&connection, "Track", "src")?;
     let has_filename = own.iter().any(|name| name == "filename");
+    let has_comment = own.iter().any(|name| name == "comment");
     // The columns a new track gets as the open library's track has them.
     let copied: Vec<String> = own
         .iter()
@@ -448,6 +454,24 @@ pub fn sync(
                         fields.push(api::FieldChange {
                             field: "genre".into(),
                             source_value: other.genre.clone(),
+                            working_value: new,
+                        });
+                    }
+                }
+
+                // A track whose items are not valid is left alone: its fields would clear the
+                // other's.
+                if options.track_tags && has_comment {
+                    let read = crate::track_tags::read(&source.comment(index));
+                    let new = crate::track_tags::write(&other.comment, &read.tags);
+                    if !read.broken && new != other.comment {
+                        transaction.execute(
+                            "UPDATE main.Track SET comment = ?1 WHERE id = ?2",
+                            ((!new.is_empty()).then_some(&new), other.db_id),
+                        )?;
+                        fields.push(api::FieldChange {
+                            field: "comment".into(),
+                            source_value: other.comment.clone(),
                             working_value: new,
                         });
                     }

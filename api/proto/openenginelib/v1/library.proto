@@ -81,6 +81,18 @@ service LibraryService {
   // are the files' tags, which are not written), NOT_FOUND for an unknown track id (nothing
   // changes then), INTERNAL if the database can't be written.
   rpc SetGenre(SetGenreRequest) returns (SetGenreResponse);
+  // Changes Open Engine Lib's own fields of tracks (energy, set position, vocal) in the
+  // working copy. Each is kept in an item of its own in the track's comment, like
+  // `{OEL energy:6@261216} {OEL pos:peak@261216} {OEL vocal:yes}` (see
+  // `docs/engine-library-format.md`); the rest of the comment stays as it is. A
+  // field that gets another value is dated with the day of the change (UTC); one that is
+  // set to the value it has keeps its date. Fields left unset in the request stay. Smart
+  // playlists with rules about the comment follow: the answer has the playlists as they
+  // are now. The source is not touched until `SyncToSource`.
+  // Errors: FAILED_PRECONDITION if no library is open or it is a folder of music,
+  // NOT_FOUND for an unknown track id (nothing changes then), INVALID_ARGUMENT for an
+  // energy above 10, INTERNAL if the database can't be written.
+  rpc SetTrackTags(SetTrackTagsRequest) returns (SetTrackTagsResponse);
   // Adds a smart playlist to the working copy, in the ordinary playlist `parent_id` or at
   // the top level, after the smart playlists that are there. Playlist ids after it change:
   // the answer has the new list of playlists. The source is not touched until `SyncToSource`.
@@ -428,6 +440,52 @@ message SetGenreResponse {
   repeated Playlist playlists = 2;
 }
 
+// Where in a set a track belongs (Open Engine Lib's field, in the comment).
+enum SetPosition {
+  SET_POSITION_UNSPECIFIED = 0;
+  SET_POSITION_WARMUP = 1;
+  SET_POSITION_BUILD = 2;
+  SET_POSITION_PEAK = 3;
+  SET_POSITION_CLOSER = 4;
+}
+// Whether a track has vocals (Open Engine Lib's field, in the comment).
+enum Vocal {
+  VOCAL_UNSPECIFIED = 0;
+  VOCAL_VOCAL = 1;
+  VOCAL_INSTRUMENTAL = 2;
+}
+
+message SetTrackTagsRequest {
+  // `Track.id`s.
+  repeated uint32 track_ids = 1;
+  // Unset: as it is. 0 clears it, 1 to 10 sets it.
+  optional uint32 energy = 2;
+  // Unset: as it is. `SET_POSITION_UNSPECIFIED` clears it.
+  optional SetPosition set_position = 3;
+  // Unset: as it is. `VOCAL_UNSPECIFIED` clears it.
+  optional Vocal vocal = 4;
+}
+message SetTrackTagsResponse {
+  // How many of the tracks' comments changed.
+  uint32 changed = 1;
+  // All playlists as `ListPlaylists` answers now (smart playlists can have other tracks).
+  repeated Playlist playlists = 2;
+  // The tracks of the request as they are now.
+  repeated TrackTagState tracks = 3;
+}
+// A track's comment and Open Engine Lib's fields in it, as in `Track`.
+message TrackTagState {
+  uint32 track_id = 1;
+  string comment = 2;
+  optional uint32 energy = 3;
+  optional string energy_changed = 4;
+  SetPosition set_position = 5;
+  optional string set_position_changed = 6;
+  Vocal vocal = 7;
+  optional string vocal_changed = 8;
+  bool tags_broken = 9;
+}
+
 message CreateSmartPlaylistRequest {
   string title = 1;
   SmartRules rules = 2;
@@ -607,6 +665,11 @@ message GetLibrarySyncDiffRequest {
   bool skip_playlists = 10;
   // The other library's genres become those of the open library, for the tracks both have.
   bool sync_genres = 11;
+  // The other library's tracks get Open Engine Lib's fields (energy, set position, vocal, with
+  // their dates; see `SetTrackTags`) of the open library's, for the tracks both have: the
+  // `{OEL …}` items of their comments are set, the rest of their comments stays. A track
+  // whose comment here has an item that is not valid is left alone.
+  bool sync_track_tags = 12;
 }
 // Lists are cut at 200 entries, the counts are complete.
 message GetLibrarySyncDiffResponse {
@@ -661,6 +724,7 @@ message SyncToLibraryRequest {
   // As for `GetLibrarySyncDiffRequest`.
   bool skip_playlists = 10;
   bool sync_genres = 11;
+  bool sync_track_tags = 12;
 }
 message SyncToLibraryResponse {
   string target_path = 1;
@@ -852,6 +916,21 @@ message Track {
   AnalysisOrigin analysis_origin = 19;
   // More about an analysis made by Open Engine Lib: what was used and when.
   optional string analysis_note = 20;
+  // Engine's comment of the track, as it is now. Empty for a folder of music.
+  string comment = 23;
+  // Open Engine Lib's fields, read from the `{OEL key:value}` items of the comment (see
+  // `SetTrackTags`), each with the day it last changed (`YYYY-MM-DD`, UTC) if the item
+  // says. Unset (or `…_UNSPECIFIED`) for a field that is not set.
+  optional uint32 energy = 24;
+  optional string energy_changed = 25;
+  SetPosition set_position = 26;
+  optional string set_position_changed = 27;
+  Vocal vocal = 28;
+  optional string vocal_changed = 29;
+  // The comment has an `{OEL …}` item of one of these fields that does not count (a value
+  // or date that is not valid, or a second item of a field); the next `SetTrackTags` of that
+  // field replaces it.
+  bool tags_broken = 30;
 }
 
 enum AnalysisOrigin {

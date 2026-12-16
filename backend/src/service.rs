@@ -28,6 +28,7 @@ use crate::slot::{self, Target};
 use crate::smartlist::Rules;
 use crate::sync::{self, SyncError};
 use crate::track_analysis::Found;
+use crate::track_tags::{self, SetPosition, TagEdit};
 
 mod controller;
 
@@ -467,6 +468,33 @@ impl LibraryService for Service {
         .map_err(edit_status)
     }
 
+    async fn set_track_tags(
+        &self,
+        request: Request<api::SetTrackTagsRequest>,
+    ) -> Result<Response<api::SetTrackTagsResponse>, Status> {
+        let library = self.engine_library()?;
+        let request = request.into_inner();
+        let indices: Vec<usize> = request.track_ids.iter().map(|&id| id as usize).collect();
+        let edit = tag_edit(&request)?;
+        // Writes the database: not on the async threads.
+        tokio::task::spawn_blocking(move || {
+            library
+                .set_track_tags(&indices, &edit)
+                .map(|changed| api::SetTrackTagsResponse {
+                    changed: changed as u32,
+                    playlists: playlist_messages(&library),
+                    tracks: indices
+                        .iter()
+                        .map(|&index| tag_state(index as u32, library.comment(index)))
+                        .collect(),
+                })
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?
+        .map(Response::new)
+        .map_err(edit_status)
+    }
+
     async fn create_smart_playlist(
         &self,
         request: Request<api::CreateSmartPlaylistRequest>,
@@ -750,6 +778,7 @@ impl LibraryService for Service {
                     crate::track_sync::Options {
                         stars: request.sync_stars,
                         genres: request.sync_genres,
+                        track_tags: request.sync_track_tags,
                         locations: request.sync_locations,
                         copy_tracks: request.copy_tracks,
                         copy_stems: request.copy_stems,
@@ -788,6 +817,7 @@ impl LibraryService for Service {
                     crate::track_sync::Options {
                         stars: request.sync_stars,
                         genres: request.sync_genres,
+                        track_tags: request.sync_track_tags,
                         locations: request.sync_locations,
                         copy_tracks: request.copy_tracks,
                         copy_stems: request.copy_stems,
@@ -974,6 +1004,7 @@ impl LibraryService for Service {
                             Counts {
                                 rating: library.rating(id),
                                 genre: library.genre(id),
+                                comment: library.comment(id),
                                 cues: library.cue_count(id),
                                 loops: library.loop_count(id),
                                 bpm: library.analysed_bpm(id),
@@ -1544,7 +1575,8 @@ fn edit_status(error: EditError) -> Status {
         | EditError::IsSmart
         | EditError::EmptyTitle
         | EditError::BadCue(_)
-        | EditError::BadLoop(_) => Status::invalid_argument(error.to_string()),
+        | EditError::BadLoop(_)
+        | EditError::BadTags(_) => Status::invalid_argument(error.to_string()),
         EditError::TitleTaken => Status::already_exists(error.to_string()),
         EditError::BadMove => Status::invalid_argument(error.to_string()),
         EditError::NoSmartlists
@@ -1563,6 +1595,7 @@ fn edit_status(error: EditError) -> Status {
 struct Counts {
     rating: Option<u32>,
     genre: String,
+    comment: String,
     cues: u32,
     loops: u32,
     /// The tempo of an analysis made since the library was opened.
@@ -1584,6 +1617,7 @@ fn track_message(
     let Counts {
         rating,
         genre,
+        comment,
         cues: cue_count,
         loops: loop_count,
         bpm,
@@ -1591,6 +1625,7 @@ fn track_message(
         analysis_note,
         has_stems,
     } = now;
+    let tags = tag_state(id, comment);
     let analysis_origin = match (analysis, &analysis_note) {
         (0, _) => api::AnalysisOrigin::Unspecified,
         (_, Some(_)) => api::AnalysisOrigin::OpenEngineLib,
@@ -1619,7 +1654,90 @@ fn track_message(
         origin,
         cue_count,
         loop_count,
+        energy: tags.energy,
+        energy_changed: tags.energy_changed,
+        set_position: tags.set_position,
+        set_position_changed: tags.set_position_changed,
+        vocal: tags.vocal,
+        vocal_changed: tags.vocal_changed,
+        tags_broken: tags.tags_broken,
+        comment: tags.comment,
     }
+}
+
+/// The comment of a track and Open Engine Lib's fields read from it.
+fn tag_state(track_id: u32, comment: String) -> api::TrackTagState {
+    let track_tags::Read { tags, broken } = track_tags::read(&comment);
+    api::TrackTagState {
+        track_id,
+        energy: tags.energy.map(|field| u32::from(field.value)),
+        energy_changed: changed(&tags.energy),
+        set_position: tags
+            .position
+            .map_or(api::SetPosition::Unspecified, |field| {
+                set_position_message(field.value)
+            })
+            .into(),
+        set_position_changed: changed(&tags.position),
+        vocal: match tags.vocal.map(|field| field.value) {
+            Some(true) => api::Vocal::Vocal,
+            Some(false) => api::Vocal::Instrumental,
+            None => api::Vocal::Unspecified,
+        }
+        .into(),
+        vocal_changed: changed(&tags.vocal),
+        tags_broken: broken,
+        comment,
+    }
+}
+
+/// The day a field of `track_tags` last changed, as `YYYY-MM-DD`.
+fn changed<T>(field: &Option<track_tags::Field<T>>) -> Option<String> {
+    field.as_ref()?.changed.map(track_tags::Date::iso)
+}
+
+fn set_position_message(position: SetPosition) -> api::SetPosition {
+    match position {
+        SetPosition::Warmup => api::SetPosition::Warmup,
+        SetPosition::Build => api::SetPosition::Build,
+        SetPosition::Peak => api::SetPosition::Peak,
+        SetPosition::Closer => api::SetPosition::Closer,
+    }
+}
+
+/// The change a `SetTrackTags` asks for.
+fn tag_edit(request: &api::SetTrackTagsRequest) -> Result<TagEdit, Status> {
+    let energy = match request.energy {
+        None => None,
+        Some(0) => Some(None),
+        Some(energy @ 1..=10) => Some(Some(energy as u8)),
+        Some(energy) => {
+            return Err(Status::invalid_argument(format!(
+                "energy {energy} is not from 1 to 10"
+            )));
+        }
+    };
+    let position = request.set_position.map(|position| {
+        match api::SetPosition::try_from(position).unwrap_or_default() {
+            api::SetPosition::Unspecified => None,
+            api::SetPosition::Warmup => Some(SetPosition::Warmup),
+            api::SetPosition::Build => Some(SetPosition::Build),
+            api::SetPosition::Peak => Some(SetPosition::Peak),
+            api::SetPosition::Closer => Some(SetPosition::Closer),
+        }
+    });
+    let vocal = request.vocal.map(
+        |vocal| match api::Vocal::try_from(vocal).unwrap_or_default() {
+            api::Vocal::Unspecified => None,
+            api::Vocal::Vocal => Some(true),
+            api::Vocal::Instrumental => Some(false),
+        },
+    );
+    Ok(TagEdit {
+        energy,
+        position,
+        vocal,
+    })
 }
 
 #[tonic::async_trait]

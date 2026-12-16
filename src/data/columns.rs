@@ -28,6 +28,10 @@ pub enum Column {
     Bpm,
     Length,
     Rating,
+    /// Open Engine Lib's fields, kept in the comment.
+    Energy,
+    SetPosition,
+    Vocal,
     Cues,
     Loops,
     /// How many of the analysis results besides cues and loops the track has.
@@ -47,6 +51,9 @@ impl Column {
         matches!(
             self,
             Column::Rating
+                | Column::Energy
+                | Column::SetPosition
+                | Column::Vocal
                 | Column::Cues
                 | Column::Loops
                 | Column::Analysis
@@ -58,7 +65,7 @@ impl Column {
     }
 
     /// How many there are.
-    pub const COUNT: usize = 14;
+    pub const COUNT: usize = 17;
     /// In the order they are shown.
     pub const ALL: [Column; Column::COUNT] = [
         Column::Title,
@@ -68,6 +75,9 @@ impl Column {
         Column::Bpm,
         Column::Length,
         Column::Rating,
+        Column::Energy,
+        Column::SetPosition,
+        Column::Vocal,
         Column::Cues,
         Column::Loops,
         Column::Analysis,
@@ -87,6 +97,9 @@ impl Column {
             Column::Bpm => "bpm",
             Column::Length => "length",
             Column::Rating => "rating",
+            Column::Energy => "energy",
+            Column::SetPosition => "set_position",
+            Column::Vocal => "vocal",
             Column::Cues => "cues",
             Column::Loops => "loops",
             Column::Analysis => "analysis",
@@ -148,6 +161,9 @@ pub struct ColumnWidths {
     bpm: f32,
     length: f32,
     rating: f32,
+    energy: f32,
+    set_position: f32,
+    vocal: f32,
     cues: f32,
     loops: f32,
     analysis: f32,
@@ -167,6 +183,9 @@ impl Default for ColumnWidths {
             bpm: 64.0,
             length: 64.0,
             rating: 80.0,
+            energy: 64.0,
+            set_position: 100.0,
+            vocal: 72.0,
             cues: 56.0,
             loops: 56.0,
             analysis: 72.0,
@@ -188,6 +207,9 @@ impl ColumnWidths {
             Column::Bpm => self.bpm,
             Column::Length => self.length,
             Column::Rating => self.rating,
+            Column::Energy => self.energy,
+            Column::SetPosition => self.set_position,
+            Column::Vocal => self.vocal,
             Column::Cues => self.cues,
             Column::Loops => self.loops,
             Column::Analysis => self.analysis,
@@ -209,6 +231,9 @@ impl ColumnWidths {
             Column::Bpm => self.bpm = width,
             Column::Length => self.length = width,
             Column::Rating => self.rating = width,
+            Column::Energy => self.energy = width,
+            Column::SetPosition => self.set_position = width,
+            Column::Vocal => self.vocal = width,
             Column::Cues => self.cues = width,
             Column::Loops => self.loops = width,
             Column::Analysis => self.analysis = width,
@@ -324,6 +349,9 @@ mod tests {
             engine_only,
             [
                 Column::Rating,
+                Column::Energy,
+                Column::SetPosition,
+                Column::Vocal,
                 Column::Cues,
                 Column::Loops,
                 Column::Analysis,

@@ -23,7 +23,7 @@ use crate::covers::Covers;
 use crate::i18n::fill;
 use crate::model::{
     ANALYSIS_BEATGRID, ANALYSIS_KINDS, ANALYSIS_TRACK_DATA, ANALYSIS_WAVEFORM, AnalysisOrigin,
-    Kind, Library, Lighting, Playlist, Track, analysis_count, stars_of,
+    Kind, Library, Lighting, Playlist, SetPosition, Tags, Track, analysis_count, stars_of,
 };
 use crate::playlist_drag::{self, Drag};
 use crate::reachable::{self, Reachability};
@@ -197,6 +197,8 @@ pub struct Browser {
 struct SavedTags {
     /// By track id.
     genres: HashMap<u32, String>,
+    /// Open Engine Lib's fields, by track id.
+    fields: HashMap<u32, Tags>,
 }
 
 /// The shown list in the order of the sort, kept while a sort is on.
@@ -234,6 +236,25 @@ impl Browser {
 
     pub fn set_genre(&mut self, id: u32, genre: String) {
         self.tags.genres.insert(id, genre);
+    }
+
+    /// Open Engine Lib's fields of `track` (energy, set position, vocal), as they are now.
+    pub fn track_tags<'a>(&'a self, track: &'a Track) -> &'a Tags {
+        self.tags.fields.get(&track.id).unwrap_or(&track.tags)
+    }
+
+    /// Takes the fields the backend has now for tracks, and sorts again if the list is
+    /// sorted by one of them.
+    pub fn set_track_tags(&mut self, tags: impl IntoIterator<Item = (u32, Tags)>) {
+        self.tags.fields.extend(tags);
+        if matches!(
+            self.sort.map(|sort| sort.key),
+            Some(SortKey::Column(
+                Column::Energy | Column::SetPosition | Column::Vocal
+            ))
+        ) {
+            self.resort();
+        }
     }
 
     /// The genres the tracks have now, each once, in order (ignoring case).
@@ -447,6 +468,22 @@ impl Browser {
                 Column::Rating => self
                     .rating(track.id)
                     .and_then(|rating| number(rating.into())),
+                Column::Energy => self
+                    .track_tags(track)
+                    .energy
+                    .and_then(|energy| number(energy.into())),
+                Column::SetPosition => self.track_tags(track).position.and_then(|position| {
+                    number(match position {
+                        SetPosition::Warmup => 1,
+                        SetPosition::Build => 2,
+                        SetPosition::Peak => 3,
+                        SetPosition::Closer => 4,
+                    })
+                }),
+                Column::Vocal => self
+                    .track_tags(track)
+                    .vocal
+                    .and_then(|vocal| number(if vocal { 2 } else { 1 })),
                 Column::Cues => number(self.cue_count(track.id).into()),
                 Column::Loops => number(self.loop_count(track.id).into()),
                 Column::Analysis => number(analysis_count(self.analysis(track)).into()),
@@ -1018,6 +1055,9 @@ fn header<'a>(
             by(Column::Bpm, &strings.col_bpm),
             by(Column::Length, &strings.col_length),
             by(Column::Rating, &strings.col_rating),
+            by(Column::Energy, &strings.col_energy),
+            by(Column::SetPosition, &strings.col_set_position),
+            by(Column::Vocal, &strings.col_vocal),
             by(Column::Cues, &strings.col_cues),
             by(Column::Loops, &strings.col_loops),
             by(Column::Analysis, &strings.col_analysis),
@@ -1066,6 +1106,9 @@ fn column_name(column: Column, language: Language) -> &'static str {
         Column::Bpm => &strings.col_bpm,
         Column::Length => &strings.col_length,
         Column::Rating => &strings.col_rating,
+        Column::Energy => &strings.col_energy,
+        Column::SetPosition => &strings.col_set_position,
+        Column::Vocal => &strings.col_vocal,
         Column::Cues => &strings.col_cues,
         Column::Loops => &strings.col_loops,
         Column::Analysis => &strings.col_analysis,
@@ -1275,6 +1318,7 @@ pub fn tracks<'a>(
                     playing: playing == Some(row_index),
                     stars: stars_of(browser.rating(track.id)),
                     genre: browser.genre(track),
+                    tags: browser.track_tags(track),
                     cues: browser.cue_count(track.id),
                     loops: browser.loop_count(track.id),
                     analysis: browser.analysis(track),
@@ -1352,6 +1396,49 @@ fn stars_cell<'a>(track: &Track, stars: u8, dim: bool) -> Element<'a, Message> {
 }
 
 /// How many cues (or loops) the track has set, a dash for none.
+/// One of Open Engine Lib's fields: its value, or a dash if it is not set. Pointing at it
+/// says the day it last changed, if that is known.
+fn tag_cell<'a>(
+    value: Option<String>,
+    changed: Option<&str>,
+    language: Language,
+) -> Element<'a, Message> {
+    let Some(value) = value else {
+        return cell("–").style(text::secondary).into();
+    };
+    match changed {
+        Some(date) => tooltip(
+            cell(value),
+            text(fill(&language.strings().tags_changed, &[("date", &date)])).size(13),
+            tooltip::Position::FollowCursor,
+        )
+        .style(container::rounded_box)
+        .into(),
+        None => cell(value).into(),
+    }
+}
+
+/// A set position in the UI language.
+pub fn position_name(position: SetPosition, language: Language) -> &'static str {
+    let strings = language.strings();
+    match position {
+        SetPosition::Warmup => &strings.position_warmup,
+        SetPosition::Build => &strings.position_build,
+        SetPosition::Peak => &strings.position_peak,
+        SetPosition::Closer => &strings.position_closer,
+    }
+}
+
+/// Vocal or instrumental, in the UI language.
+pub fn vocal_name(vocal: bool, language: Language) -> &'static str {
+    let strings = language.strings();
+    if vocal {
+        &strings.vocal_yes
+    } else {
+        &strings.vocal_no
+    }
+}
+
 fn cues_cell<'a>(count: u32) -> Element<'a, Message> {
     if count == 0 {
         cell("–").style(text::secondary).into()
@@ -1613,6 +1700,8 @@ struct RowState<'a> {
     stars: u8,
     /// The track's genre, as it is now.
     genre: &'a str,
+    /// Open Engine Lib's fields of the track, as they are now.
+    tags: &'a Tags,
     /// How many cues the track has set.
     cues: u32,
     /// How many loops the track has saved.
@@ -1647,6 +1736,7 @@ fn track_row<'a>(
         playing,
         stars,
         genre,
+        tags,
         cues,
         loops,
         analysis,
@@ -1701,6 +1791,23 @@ fn track_row<'a>(
             style(cell(bpm)),
             style(cell(length)),
             stars_cell(track, stars, track.streaming),
+            tag_cell(
+                tags.energy.map(|energy| energy.to_string()),
+                tags.energy_changed.as_deref(),
+                language,
+            ),
+            tag_cell(
+                tags.position
+                    .map(|position| position_name(position, language).to_owned()),
+                tags.position_changed.as_deref(),
+                language,
+            ),
+            tag_cell(
+                tags.vocal
+                    .map(|vocal| vocal_name(vocal, language).to_owned()),
+                tags.vocal_changed.as_deref(),
+                language,
+            ),
             cues_cell(cues),
             cues_cell(loops),
             analysis_cell(analysis, language),

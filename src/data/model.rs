@@ -50,6 +50,43 @@ pub struct Track {
     pub analysis_note: Option<String>,
     /// Where the file was when its origin was saved, in Open Engine Lib's own database.
     pub origin: Option<String>,
+    /// Open Engine Lib's fields, from the track's comment, when the library was fetched (the
+    /// browser knows what they are now).
+    pub tags: Tags,
+}
+
+/// Where in a set a track belongs: one of Open Engine Lib's fields, kept in the comment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetPosition {
+    Warmup,
+    Build,
+    Peak,
+    Closer,
+}
+
+impl SetPosition {
+    pub const ALL: [SetPosition; 4] = [
+        SetPosition::Warmup,
+        SetPosition::Build,
+        SetPosition::Peak,
+        SetPosition::Closer,
+    ];
+}
+
+/// Open Engine Lib's fields of a track, read from its comment's `{OEL key:value}` items, each
+/// with the day it last changed (`YYYY-MM-DD`) if the item says.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tags {
+    /// 1 to 10.
+    pub energy: Option<u8>,
+    pub energy_changed: Option<String>,
+    pub position: Option<SetPosition>,
+    pub position_changed: Option<String>,
+    /// `true` for a vocal track, `false` for an instrumental one.
+    pub vocal: Option<bool>,
+    pub vocal_changed: Option<String>,
+    /// The comment has an item of these fields that is not valid.
+    pub broken: bool,
 }
 
 /// Whether SoundSwitch, the lighting software, has lighting for a track.
@@ -423,6 +460,7 @@ mod tests {
             analysis_origin: AnalysisOrigin::None,
             analysis_note: None,
             origin: None,
+            tags: Tags::default(),
         }
     }
 
@@ -473,6 +511,7 @@ mod tests {
             analysis_origin: AnalysisOrigin::None,
             analysis_note: None,
             origin: None,
+            tags: Tags::default(),
         };
         let library = Library::new(
             "/lib".into(),

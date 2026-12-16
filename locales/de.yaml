@@ -108,6 +108,9 @@ col_genre: Genre
 col_bpm: BPM
 col_length: Länge
 col_rating: Bewertung
+col_energy: Energie
+col_set_position: Set-Position
+col_vocal: Gesang
 col_lighting: Licht
 lighting_rendered: "SoundSwitch-Lichtshow ist berechnet ({projects})"
 lighting_analysed: "In SoundSwitch analysiert, aber keine Lichtshow berechnet"
@@ -293,6 +296,23 @@ genre_known: Genres in dieser Bibliothek
 genre_note: "Smart-Playlists mit Regeln zum Genre passen sich an. Die Änderung geht in die Arbeitskopie; „Änderungen speichern“ schreibt sie in die Bibliothek. Die Tags der Datei bleiben unverändert."
 genre_save: Speichern
 genre_failed: "Das Genre konnte nicht geändert werden: {error}"
+track_menu_tags: Energie, Set-Position, Gesang bearbeiten …
+tags_heading: Energie, Set-Position, Gesang
+tags_for: "Titel: {title}"
+tags_energy: Energie
+tags_position: Set-Position
+tags_vocal: Gesang
+tags_none: Nicht gesetzt
+tags_changed: "geändert am {date}"
+tags_broken: "Der Kommentar hat einen ungültigen {OEL …}-Eintrag; Speichern ersetzt ihn."
+tags_note: "Wird im Kommentar des Titels als {OEL energy:6} {OEL pos:peak} {OEL vocal:yes} gespeichert, mit dem Tag jeder Änderung; der restliche Kommentar bleibt. Die Änderung geht in die Arbeitskopie; „Änderungen speichern“ schreibt sie in die Bibliothek."
+tags_failed: "Die Felder konnten nicht geändert werden: {error}"
+position_warmup: Warm-up
+position_build: Aufbau
+position_peak: Höhepunkt
+position_closer: Abschluss
+vocal_yes: Gesang
+vocal_no: Instrumental
 track_menu_library_confirm: Zum Löschen erneut klicken (die Datei bleibt)
 track_deleted: "Titel aus der Bibliothek gelöscht, dazu {entries} Playlist-Einträge."
 origin_migrate_tip: "Speichert den aktuellen Ort der Datei jedes Titels als Herkunft, wenn noch keine gespeichert ist. Die Herkunft liegt in der eigenen Datenbank von Open Engine Lib, nicht in der Engine-Bibliothek."
@@ -353,6 +373,8 @@ libsync_origins: "Herkünfte, die geschrieben werden: {count}"
 libsync_stars: Die Sterne auf die der geöffneten Bibliothek setzen
 libsync_genres: Die Genres auf die der geöffneten Bibliothek setzen
 libsync_genres_reverse: Die Genres auf die der anderen Bibliothek setzen
+libsync_tags: Energie, Set-Position und Gesang auf die der geöffneten Bibliothek setzen
+libsync_tags_reverse: Energie, Set-Position und Gesang auf die der anderen Bibliothek setzen
 libsync_analysis: "Die Analyse (Beatgrid, Tempo, Tonart, Wellenform) der geöffneten Bibliothek übernehmen, wo sie abweicht"
 libsync_analysis_reverse: "Die Analyse (Beatgrid, Tempo, Tonart, Wellenform) der anderen Bibliothek übernehmen, wo sie abweicht"
 libsync_locations: Die Orte (Pfade) mit denen der geöffneten Bibliothek überschreiben

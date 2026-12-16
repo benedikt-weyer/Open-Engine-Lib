@@ -138,6 +138,27 @@ For an implementation: treat text hashes as opaque ids. They can be recomputed f
 - `PlaylistEntity`: `id`, `listId`, `trackId`, `databaseUuid`, `nextEntityId` (0 = last track), `membershipReference`. Tracks in a playlist are likewise a linked list, in play order. An entity names its track as `(databaseUuid, trackId)`, which matches the track's `(originDatabaseUuid, originTrackId)`, not necessarily `Track.id`. In the library I inspected the two ids happened to be equal for every track and all 6,264 entities resolved this way, but a reader should resolve through the origin pair (as Open Engine Lib does) because tracks merged in from another database keep their original ids.
 - Views `PlaylistPath`, `PlaylistAllParent` and `PlaylistAllChildren` flatten the hierarchy. Triggers keep the lists consistent on insert and delete, and propagate `isPersisted` up and down the tree.
 
+### Open Engine Lib's fields in `Track.comment`
+Open Engine Lib keeps fields of its own in the comment, as Mixed In Key keeps the key and energy there (`backend/src/track_tags.rs`). Each field is an item of its own, anywhere in the comment:
+
+```text
+item   = "{OEL " key ":" value [ "@" date ] "}"
+key    = "energy" | "pos" | "vocal"
+value  = 1*2DIGIT                            ; energy: 1 … 10
+       | "warm" | "build" | "peak" | "close" ; pos
+       | "yes" | "no"                        ; vocal
+date   = 6DIGIT                              ; YYMMDD, the UTC day the field last changed
+```
+
+e.g. `{OEL energy:6@261216} {OEL pos:peak@261210} {OEL vocal:yes} Purchased at Beatport.com`.
+
+- Everything outside the items is someone else's (Mixed In Key, a shop, the user) and is never read or changed.
+- Keys and values are read in any case. An item with another key (a field of a later version) is kept as it is.
+- An item of one of these keys with a value or date that is not valid, or a second item of a key, does not count (the track is marked *broken*); the next write of that key replaces it.
+- Written, keys and values are lower case. A field's item is replaced where it is; a new one goes after the last item, or in front of the comment if there is none, with a space between; a cleared field's item is taken out with a space next to it.
+- A field that gets another value is dated with the day of the change (SQLite's `date('now')`); one that is set to the value it has keeps its date.
+- Smart playlists can match them with comment rules, e.g. `comment LIKE '%pos:peak%'`, which Open Engine Lib evaluates. Whether an Engine player evaluates rules on `comment` has **not** been tried.
+
 ### `Smartlist`
 Keyed by `listUuid`. The rules are JSON text in `rules`, e.g. `{"match":"all","rules":[{"col":"genre","con":"LIKE","param":"'%Techno%'","v":"2.20.0"}],"rv":2}`. Parent and next are referenced by path/UUID instead of integer id.
 

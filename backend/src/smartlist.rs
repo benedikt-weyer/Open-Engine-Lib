@@ -166,6 +166,7 @@ impl Rule {
             "artist" => &track.artist,
             "album" => &track.album,
             "genre" => &track.genre,
+            "comment" => &track.comment,
             "bpm" => {
                 let (Some(bpm), Ok(param)) = (track.bpm, param.trim().parse::<f64>()) else {
                     return false;
@@ -398,6 +399,7 @@ mod tests {
             artist: "Artist".into(),
             album: "Album".into(),
             genre: genre.into(),
+            comment: String::new(),
             bpm,
             length: None,
             relative_path: String::new(),

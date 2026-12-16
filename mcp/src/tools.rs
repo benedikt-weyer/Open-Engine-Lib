@@ -14,9 +14,9 @@ use open_engine_api::v1::{
     GetLoopsRequest, GetStatusRequest, GetSyncDiffRequest, ListPlaylistsRequest, ListTracksRequest,
     Loop, MovePlaylistRequest, OpenLibraryRequest, OpenLocalFolderRequest, PlayRequest, Playlist,
     PullFromSourceRequest, RenamePlaylistRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
-    SetPlaylistTracksRequest, SetRatingRequest, SmartRule, SmartRules, StopRequest,
-    SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
-    UpdateSmartPlaylistRequest,
+    SetPlaylistTracksRequest, SetPosition, SetRatingRequest, SetTrackTagsRequest, SmartRule,
+    SmartRules, StopRequest, SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
+    UpdateSmartPlaylistRequest, Vocal,
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
@@ -120,6 +120,7 @@ impl Session {
             "update_smart_playlist" => self.update_smart_playlist(args).await,
             "set_rating" => self.set_rating(args).await,
             "set_genre" => self.set_genre(args).await,
+            "set_track_tags" => self.set_track_tags(args).await,
             "list_genres" => self.list_genres(args).await,
             "sync_to_library" => self.sync_to_library(args).await,
             "set_cues" => self.set_cues(args).await,
@@ -255,6 +256,17 @@ impl Session {
         let min_stars = args.opt_f64("min_stars")?;
         let unanalysed = args.opt_bool("unanalysed_only")?.unwrap_or(false);
         let without_genre = args.opt_bool("without_genre")?.unwrap_or(false);
+        let energy_min = args.opt_u32("energy_min")?;
+        let energy_max = args.opt_u32("energy_max")?;
+        // `Some(None)`: only tracks without one.
+        let wanted_position = args
+            .opt_string("set_position")?
+            .map(|word| position_from_word(&word))
+            .transpose()?;
+        let wanted_vocal = args
+            .opt_string("vocal")?
+            .map(|word| vocal_from_word(&word))
+            .transpose()?;
         let (offset, limit) = args.page(50)?;
 
         // In a playlist's order, or the library's.
@@ -296,6 +308,15 @@ impl Session {
                     })
                     && (!unanalysed || (track.analysis == 0 && !track.streaming))
                     && (!without_genre || track.genre.trim().is_empty())
+                    && energy_min.is_none_or(|min| track.energy.is_some_and(|e| e >= min))
+                    && energy_max.is_none_or(|max| track.energy.is_some_and(|e| e <= max))
+                    && wanted_position.is_none_or(|wanted| {
+                        Some(track.set_position()).filter(|p| *p != SetPosition::Unspecified)
+                            == wanted
+                    })
+                    && wanted_vocal.is_none_or(|wanted| {
+                        Some(track.vocal()).filter(|v| *v != Vocal::Unspecified) == wanted
+                    })
             })
             .collect();
         match args.opt_string("sort_by")?.as_deref() {
@@ -635,6 +656,41 @@ impl Session {
         }))
     }
 
+    async fn set_track_tags(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let track_ids = args.u32_list("track_ids")?;
+        let energy = args.opt_u32("energy")?;
+        if energy.is_some_and(|energy| energy > 10) {
+            return Err("energy goes from 1 to 10 (0 clears it)".into());
+        }
+        let set_position = args
+            .opt_string("set_position")?
+            .map(|word| position_from_word(&word))
+            .transpose()?
+            .map(|position| position.unwrap_or(SetPosition::Unspecified) as i32);
+        let vocal = args
+            .opt_string("vocal")?
+            .map(|word| vocal_from_word(&word))
+            .transpose()?
+            .map(|vocal| vocal.unwrap_or(Vocal::Unspecified) as i32);
+        if energy.is_none() && set_position.is_none() && vocal.is_none() {
+            return Err("give energy, set_position or vocal".into());
+        }
+        let done = client
+            .set_track_tags(SetTrackTagsRequest {
+                track_ids,
+                energy,
+                set_position,
+                vocal,
+            })
+            .await?
+            .into_inner();
+        Ok(json!({
+            "changed": done.changed,
+            "note": "written to the {OEL …} items of the comments; smart playlists with rules about the comment follow",
+        }))
+    }
+
     async fn list_genres(&mut self, args: &Args<'_>) -> Outcome {
         let mut client = self.library(args).await?;
         let tracks = list_tracks(&mut client).await?;
@@ -664,6 +720,7 @@ impl Session {
             flag("genres")?,
             flag("locations")?,
         );
+        let track_tags = flag("track_tags")?;
         let (copy_tracks, copy_stems, analysis, reverse, create) = (
             flag("copy_tracks")?,
             flag("copy_stems")?,
@@ -678,6 +735,7 @@ impl Session {
                     remove_missing,
                     sync_stars: stars,
                     sync_genres: genres,
+                    sync_track_tags: track_tags,
                     sync_locations: locations,
                     copy_tracks,
                     reverse,
@@ -725,6 +783,7 @@ impl Session {
                 remove_missing,
                 sync_stars: stars,
                 sync_genres: genres,
+                sync_track_tags: track_tags,
                 sync_locations: locations,
                 copy_tracks,
                 reverse,
@@ -1152,6 +1211,15 @@ fn brief(track: &Track) -> Value {
     if track.streaming {
         entry.insert("streaming".into(), true.into());
     }
+    if let Some(energy) = track.energy {
+        entry.insert("energy".into(), energy.into());
+    }
+    if let Some(word) = position_word(track.set_position()) {
+        entry.insert("set_position".into(), word.into());
+    }
+    if let Some(word) = vocal_word(track.vocal()) {
+        entry.insert("vocal".into(), word.into());
+    }
     Value::Object(entry)
 }
 
@@ -1190,7 +1258,66 @@ fn full(track: &Track) -> Map<String, Value> {
     if let Some(origin) = &track.origin {
         entry.insert("saved_origin".into(), origin.clone().into());
     }
+    if !track.comment.is_empty() {
+        entry.insert("comment".into(), track.comment.clone().into());
+    }
+    for (key, date) in [
+        ("energy_changed", &track.energy_changed),
+        ("set_position_changed", &track.set_position_changed),
+        ("vocal_changed", &track.vocal_changed),
+    ] {
+        if let Some(date) = date {
+            entry.insert(key.into(), date.clone().into());
+        }
+    }
+    if track.tags_broken {
+        entry.insert(
+            "tags_broken".into(),
+            "the comment has an {OEL …} item that is not valid; setting that field replaces it"
+                .into(),
+        );
+    }
     entry
+}
+
+fn position_word(position: SetPosition) -> Option<&'static str> {
+    match position {
+        SetPosition::Warmup => Some("warmup"),
+        SetPosition::Build => Some("build"),
+        SetPosition::Peak => Some("peak"),
+        SetPosition::Closer => Some("closer"),
+        SetPosition::Unspecified => None,
+    }
+}
+
+/// A set position as the tools take it; `None` for "none".
+fn position_from_word(word: &str) -> Result<Option<SetPosition>, Failure> {
+    Ok(match word.trim().to_lowercase().as_str() {
+        "warmup" => Some(SetPosition::Warmup),
+        "build" => Some(SetPosition::Build),
+        "peak" => Some(SetPosition::Peak),
+        "closer" => Some(SetPosition::Closer),
+        "none" => None,
+        other => return Err(format!("set_position can't be {other:?}").into()),
+    })
+}
+
+fn vocal_word(vocal: Vocal) -> Option<&'static str> {
+    match vocal {
+        Vocal::Vocal => Some("yes"),
+        Vocal::Instrumental => Some("no"),
+        Vocal::Unspecified => None,
+    }
+}
+
+/// Whether a track has vocals, as the tools take it; `None` for "none".
+fn vocal_from_word(word: &str) -> Result<Option<Vocal>, Failure> {
+    Ok(match word.trim().to_lowercase().as_str() {
+        "yes" => Some(Vocal::Vocal),
+        "no" => Some(Vocal::Instrumental),
+        "none" => None,
+        other => return Err(format!("vocal can't be {other:?}").into()),
+    })
 }
 
 fn hex(argb: u32) -> String {
@@ -1469,7 +1596,7 @@ pub fn definitions() -> Vec<Value> {
     let color = json!({"type": "string", "description": "#RRGGBB; the pad's current color, else Engine's default for the pad, if not given."});
     let rules = json!({
         "type": "array",
-        "description": "The rules. field: title, artist, album, genre or bpm. condition: LIKE, NOT LIKE, =, !=, and for bpm also <, <=, >, >=. value: plain text; with LIKE, % is any run of characters and _ one character (\"%house%\"). Only genre LIKE has been seen in real libraries, so prefer that.",
+        "description": "The rules. field: title, artist, album, genre, comment or bpm (comment rules match Open Engine Lib's {OEL …} items too, e.g. comment LIKE '%pos:peak%'; Engine players may not know comment rules). condition: LIKE, NOT LIKE, =, !=, and for bpm also <, <=, >, >=. value: plain text; with LIKE, % is any run of characters and _ one character (\"%house%\"). Only genre LIKE has been seen in real libraries, so prefer that.",
         "items": {
             "type": "object",
             "properties": {
@@ -1545,6 +1672,10 @@ pub fn definitions() -> Vec<Value> {
                 "min_stars": {"type": "number", "description": "0 to 5."},
                 "unanalysed_only": {"type": "boolean", "description": "Only tracks with a file and no analysis (no beatgrid, BPM or key)."},
                 "without_genre": {"type": "boolean", "description": "Only tracks that have no genre."},
+                "energy_min": {"type": "integer", "description": "Energy (1 to 10) at least this."},
+                "energy_max": {"type": "integer", "description": "Energy (1 to 10) at most this."},
+                "set_position": {"type": "string", "enum": ["warmup", "build", "peak", "closer", "none"], "description": "Only tracks with this set position (none: without one)."},
+                "vocal": {"type": "string", "enum": ["yes", "no", "none"], "description": "Only vocal (yes) or instrumental (no) tracks (none: not set)."},
                 "playlist_id": {"type": "integer", "description": "Only the tracks of this playlist, in its order."},
                 "sort_by": {"type": "string", "enum": ["title", "artist", "bpm", "length", "rating"], "description": "Else in library (or playlist) order."},
                 "limit": {"type": "integer", "description": "Default 50, at most 500."},
@@ -1737,6 +1868,21 @@ pub fn definitions() -> Vec<Value> {
             library: true,
         },
         Tool {
+            name: "set_track_tags",
+            title: "Set energy, set position, vocal",
+            description: "Sets Open Engine Lib's own fields of tracks: energy (1 to 10), set position (warmup, build, peak, closer) and whether they have vocals. Each is kept as an item in the track's comment, like {OEL energy:6@261216} {OEL pos:peak@261216} {OEL vocal:yes}, with the day it last changed; the rest of the comment stays. Fields not given stay as they are; energy 0 and \"none\" clear one. Smart playlists can use them with comment rules, e.g. comment LIKE '%pos:peak%'.",
+            properties: json!({
+                "track_ids": ids("The tracks."),
+                "energy": {"type": "integer", "description": "1 to 10; 0 clears it."},
+                "set_position": {"type": "string", "enum": ["warmup", "build", "peak", "closer", "none"]},
+                "vocal": {"type": "string", "enum": ["yes", "no", "none"], "description": "yes: vocal, no: instrumental, none: clears it."},
+            }),
+            required: &["track_ids"],
+            read_only: false,
+            destructive: false,
+            library: true,
+        },
+        Tool {
             name: "list_genres",
             title: "Genres",
             description: "The genres the library's tracks have, each with how many tracks have it, and how many tracks have none.",
@@ -1749,7 +1895,7 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "sync_to_library",
             title: "Sync to another library",
-            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, analysis, paths), optionally copying the audio files and stems. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
+            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, energy/set position/vocal, analysis, paths), optionally copying the audio files and stems. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
             properties: json!({
                 "target_path": {"type": "string", "description": "The other library's `Engine Library` folder, or the drive or folder that holds it."},
                 "apply": {"type": "boolean", "description": "Do it; else only preview. Default false."},
@@ -1757,6 +1903,7 @@ pub fn definitions() -> Vec<Value> {
                 "remove_missing": {"type": "boolean", "description": "Also delete playlists (and streaming songs) only the other library has."},
                 "stars": {"type": "boolean"},
                 "genres": {"type": "boolean"},
+                "track_tags": {"type": "boolean", "description": "Energy, set position and vocal: the {OEL …} items of the comments (the rest of each comment stays)."},
                 "analysis": {"type": "boolean", "description": "Beatgrid, tempo, key and waveform."},
                 "locations": {"type": "boolean", "description": "Overwrite the track paths as written (only when both libraries are laid out the same)."},
                 "copy_tracks": {"type": "boolean", "description": "Copy the audio files to an Engine-Tracks folder beside the library that changes, and add the tracks it lacks."},

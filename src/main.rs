@@ -42,7 +42,7 @@ use views::{
     browser, cue_bar, cue_editor, deck, error_text, folder_menu, genre_dialog, import_view,
     library_sync_view, loop_bar, loop_editor, menubar, navbar, origin_prefix_dialog, player_bar,
     playlist_dialog, playlist_drag, playlist_menu, progress_view, repair_view, right_click,
-    settings, sidebar, smart_editor, sync_view, tabs, toast, track_menu,
+    settings, sidebar, smart_editor, sync_view, tabs, tags_dialog, toast, track_menu,
 };
 use waveform::{Waveform, Waveforms};
 
@@ -238,6 +238,8 @@ struct State {
     playlist_dialog: Option<playlist_dialog::Dialog>,
     /// The window for changing a track's genre, while it is open.
     genre_dialog: Option<genre_dialog::Dialog>,
+    /// The window for Open Engine Lib's fields of a track (energy, set position, vocal).
+    tags_dialog: Option<tags_dialog::Dialog>,
     /// The window for changing the folder the saved origins start with, while it is open.
     origin_prefix: Option<origin_prefix_dialog::Dialog>,
     /// The window for editing the cues of the playing track, while it is open.
@@ -493,6 +495,15 @@ pub enum Message {
         genre: String,
         result: Result<Vec<model::Playlist>, String>,
     },
+    /// The track menu's "Edit energy, set position, vocal…": opens the window for Open
+    /// Engine Lib's fields, kept in the track's comment.
+    TrackMenuTags,
+    TagsEnergy(Option<u8>),
+    TagsPosition(Option<model::SetPosition>),
+    TagsVocal(Option<bool>),
+    TagsConfirm,
+    TagsCancel,
+    TagsSet(Result<backend::TagsSet, String>),
     TrackRemovedFromPlaylist(Result<backend::PlaylistsEdited, String>),
     TracksRemoved(Result<open_engine_api::v1::RemoveTracksResponse, String>),
     /// The button that removes the streaming songs: the first press asks to be pressed again.
@@ -749,6 +760,7 @@ impl State {
             smart: None,
             playlist_dialog: None,
             genre_dialog: None,
+            tags_dialog: None,
             origin_prefix: None,
             cue_editor: None,
             loop_editor: None,
@@ -1195,6 +1207,7 @@ impl State {
             || self.smart.is_some()
             || self.playlist_dialog.is_some()
             || self.genre_dialog.is_some()
+            || self.tags_dialog.is_some()
             || self.origin_prefix.is_some()
             || self.cue_editor.is_some()
             || self.loop_editor.is_some()
@@ -1858,6 +1871,13 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::GenreConfirm
         | Message::GenreCancel
         | Message::GenreSet { .. }
+        | Message::TrackMenuTags
+        | Message::TagsEnergy(..)
+        | Message::TagsPosition(..)
+        | Message::TagsVocal(..)
+        | Message::TagsConfirm
+        | Message::TagsCancel
+        | Message::TagsSet(..)
         | Message::TrackRemovedFromPlaylist(..)
         | Message::TracksRemoved(..) => handlers::track_menu::handle(state, message),
         Message::MigrateOrigins
@@ -2157,6 +2177,9 @@ fn with_windows<'a>(
     }
     if let (Some(dialog), LibraryState::Open(_)) = (&state.genre_dialog, &state.library) {
         return iced::widget::stack![window, genre_dialog::modal(dialog, language)].into();
+    }
+    if let (Some(dialog), LibraryState::Open(_)) = (&state.tags_dialog, &state.library) {
+        return iced::widget::stack![window, tags_dialog::modal(dialog, language)].into();
     }
     match (&state.playlist_dialog, &state.library) {
         (Some(dialog), LibraryState::Open(browser)) => iced::widget::stack![
@@ -2553,6 +2576,7 @@ mod tests {
             analysis_origin: model::AnalysisOrigin::None,
             analysis_note: None,
             origin: None,
+            tags: model::Tags::default(),
         }
     }
 
@@ -2944,6 +2968,7 @@ mod tests {
             smart: None,
             playlist_dialog: None,
             genre_dialog: None,
+            tags_dialog: None,
             origin_prefix: None,
             cue_editor: None,
             loop_editor: None,
@@ -4973,6 +4998,60 @@ mod tests {
         assert_eq!(state.smart.as_ref().unwrap().target, Some(0));
         let _ = handle(&mut state, Message::SmartCancel);
         assert!(state.smart.is_none());
+    }
+
+    #[test]
+    fn the_track_menu_opens_the_tags_window_and_its_answer_is_shown() {
+        let mut state = state();
+        let at = iced::Point::new(600.0, 300.0);
+        let _ = handle(&mut state, Message::TrackMenuOpen { row: 1, at });
+        let _ = handle(&mut state, Message::TrackMenuTags);
+        assert!(state.track_menu.is_none());
+        let dialog = state.tags_dialog.as_ref().unwrap();
+        assert_eq!((dialog.track, dialog.energy), (1, None));
+        assert!(state.window_open());
+
+        let _ = handle(&mut state, Message::TagsEnergy(Some(7)));
+        let _ = handle(
+            &mut state,
+            Message::TagsPosition(Some(model::SetPosition::Peak)),
+        );
+        let dialog = state.tags_dialog.as_ref().unwrap();
+        assert!(dialog.changed());
+        assert_eq!(dialog.edit().vocal, None, "vocal was not touched");
+
+        // What the backend refused is said in the window, which stays.
+        let _ = handle(
+            &mut state,
+            Message::TagsSet(Err("the database is read-only".into())),
+        );
+        let dialog = state.tags_dialog.as_ref().unwrap();
+        assert!(dialog.error.as_deref().unwrap().contains("read-only"));
+
+        // What it did is shown in the list, with the day it changed.
+        let playlists = browser(&state).library.playlists.clone();
+        let tags = model::Tags {
+            energy: Some(7),
+            energy_changed: Some("2026-12-16".into()),
+            position: Some(model::SetPosition::Peak),
+            position_changed: Some("2026-12-16".into()),
+            ..model::Tags::default()
+        };
+        let _ = handle(
+            &mut state,
+            Message::TagsSet(Ok((playlists, vec![(1, tags.clone())]))),
+        );
+        assert!(state.tags_dialog.is_none());
+        let shown = browser(&state);
+        assert_eq!(
+            shown.track_tags(shown.library.track_by_id(1).unwrap()),
+            &tags
+        );
+        assert_eq!(
+            shown.track_tags(shown.library.track_by_id(0).unwrap()),
+            &model::Tags::default()
+        );
+        let _ = handle(&mut state, Message::TagsCancel);
     }
 
     #[test]

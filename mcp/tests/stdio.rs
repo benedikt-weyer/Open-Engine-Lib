@@ -12,7 +12,7 @@ const SCHEMA: &str = "
     CREATE TABLE Track (id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT,
         genre TEXT, bpmAnalyzed REAL, bpm INTEGER, length INTEGER, path TEXT,
         streamingSource TEXT, originDatabaseUuid TEXT, originTrackId INTEGER, albumArtId INTEGER,
-        rating INTEGER, UNIQUE (originDatabaseUuid, originTrackId), UNIQUE (path));
+        rating INTEGER, comment TEXT, UNIQUE (originDatabaseUuid, originTrackId), UNIQUE (path));
     CREATE TABLE Playlist (id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT,
         parentListId INTEGER, isPersisted BOOLEAN, nextListId INTEGER,
         lastEditTime DATETIME, isExplicitlyExported BOOLEAN,
@@ -368,4 +368,52 @@ fn builds_a_playlist_and_saves_it_to_the_library() {
     client.tool("set_genre", json!({"track_ids": [late], "genre": ""}));
     let untagged = client.tool("search_tracks", json!({"without_genre": true}));
     assert_eq!(titles(&untagged["tracks"]), ["Late Night"]);
+
+    // Energy, set position and vocal, in the comment.
+    let tagged = client.tool(
+        "set_track_tags",
+        json!({"track_ids": [sunrise, late], "energy": 7, "set_position": "peak", "vocal": "yes"}),
+    );
+    assert_eq!(tagged["changed"], 2);
+    let high = client.tool("search_tracks", json!({"energy_min": 7}));
+    assert_eq!(titles(&high["tracks"]), ["Sunrise", "Late Night"]);
+    assert_eq!(high["tracks"][0]["set_position"], "peak");
+    let without = client.tool("search_tracks", json!({"set_position": "none"}));
+    assert_eq!(titles(&without["tracks"]), ["Warehouse"]);
+    let instrumental = client.tool("search_tracks", json!({"vocal": "no"}));
+    assert_eq!(instrumental["total"], 0);
+    let track = client.tool("get_track", json!({"track_id": sunrise}));
+    assert_eq!(track["energy"], 7);
+    assert!(track["energy_changed"].as_str().is_some(), "{track}");
+    assert!(
+        track["comment"]
+            .as_str()
+            .unwrap()
+            .starts_with("{OEL energy:7@"),
+        "{track}"
+    );
+    // One field changes, the others stay.
+    client.tool(
+        "set_track_tags",
+        json!({"track_ids": [late], "vocal": "none"}),
+    );
+    let track = client.tool("get_track", json!({"track_id": late}));
+    assert_eq!(
+        (track["energy"].clone(), track.get("vocal")),
+        (json!(7), None)
+    );
+    let peak = client.tool(
+        "create_smart_playlist",
+        json!({"title": "Peak", "rules": [{"field": "comment", "condition": "LIKE", "value": "%pos:peak%"}]}),
+    );
+    assert_eq!(peak["tracks"], 2);
+    assert!(
+        client
+            .failing_tool("set_track_tags", json!({"track_ids": [late], "energy": 11}))
+            .contains("10")
+    );
+    client.tool("save_changes", json!({}));
+    assert!(
+        in_library_text("SELECT comment FROM Track WHERE id = 1").starts_with("{OEL energy:7@")
+    );
 }

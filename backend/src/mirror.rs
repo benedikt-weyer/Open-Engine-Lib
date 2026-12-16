@@ -1033,7 +1033,8 @@ mod tests {
         CREATE TABLE Track (id INTEGER PRIMARY KEY, title TEXT, artist TEXT, album TEXT,
             genre TEXT, bpmAnalyzed REAL, bpm INTEGER, length INTEGER, path TEXT,
             streamingSource TEXT, originDatabaseUuid TEXT, originTrackId INTEGER, albumArtId INTEGER,
-            rating INTEGER, filename TEXT, UNIQUE (originDatabaseUuid, originTrackId), UNIQUE (path));
+            rating INTEGER, filename TEXT, comment TEXT,
+            UNIQUE (originDatabaseUuid, originTrackId), UNIQUE (path));
         CREATE TABLE AlbumArt (id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT, albumArt BLOB);
         CREATE TABLE PerformanceData (trackId INTEGER PRIMARY KEY, trackData BLOB, beatData BLOB);
         CREATE TRIGGER trigger_after_insert_Track_insert_performance_data AFTER INSERT ON Track
@@ -1650,6 +1651,52 @@ mod tests {
             .tracks_changed,
             0
         );
+    }
+
+    #[test]
+    fn track_tags_set_in_the_working_copy_are_synced_into_the_other_comments() {
+        use crate::track_tags::{SetPosition, TagEdit};
+        let temp = TempDir::new("track-tags");
+        let (pc, stick) = with_files(&temp.0);
+        // The stick's a has a comment of its own, and an older energy.
+        rusqlite::Connection::open(stick.join("Database2/m.db"))
+            .unwrap()
+            .execute(
+                "UPDATE Track SET comment = 'Bought here {OEL energy:3}' WHERE id = 1",
+                [],
+            )
+            .unwrap();
+        let source = open_source(&pc, &temp.0.join("source"));
+        let edit = TagEdit {
+            energy: Some(Some(6)),
+            position: Some(Some(SetPosition::Peak)),
+            ..TagEdit::default()
+        };
+        assert_eq!(source.set_track_tags(&[0], &edit).unwrap(), 1);
+        let ours = source.comment(0);
+        let options = tracks(track_sync::Options {
+            track_tags: true,
+            ..Default::default()
+        });
+
+        let found = diff(&source, &stick, &temp.0.join("scratch"), options).unwrap();
+        assert_eq!(found.tracks_changed, 1, "b has no fields on either side");
+        let field = &found.changed_tracks[0].fields[0];
+        assert_eq!(field.field, "comment");
+        assert_eq!(field.source_value, "Bought here {OEL energy:3}");
+
+        push(
+            &source,
+            &stick,
+            &temp.0.join("scratch"),
+            options,
+            &Progress::default(),
+        )
+        .unwrap();
+        let after = open(&stick, &temp.0.join("check"));
+        // Its own text stays; the items are the open library's, dates and all.
+        assert_eq!(after.tracks[0].comment, format!("Bought here {ours}"));
+        assert_eq!(after.tracks[1].comment, "");
     }
 
     #[test]
