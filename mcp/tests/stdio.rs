@@ -304,4 +304,68 @@ fn builds_a_playlist_and_saves_it_to_the_library() {
         "0",
         "the playlists were left alone"
     );
+
+    // Smart playlists in a folder: one made there, one moved in, one deleted.
+    let folder = client.tool("create_playlist", json!({"title": "Genres"}));
+    assert_eq!(folder["path"], "Genres");
+    let techno = client.tool(
+        "create_smart_playlist",
+        json!({"title": "Techno", "parent_id": folder["playlist_id"],
+               "rules": [{"field": "genre", "condition": "LIKE", "value": "Techno"}]}),
+    );
+    assert_eq!(techno["path"], "Genres / Techno");
+    let playlists = client.tool("list_playlists", json!({}))["playlists"].clone();
+    let id_of = |playlists: &Value, path: &str| {
+        playlists
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|list| list["path"] == path)
+            .unwrap_or_else(|| panic!("no {path} in {playlists}"))["id"]
+            .clone()
+    };
+    let moved = client.tool(
+        "move_playlist",
+        json!({"playlist_id": id_of(&playlists, "Deep"),
+               "parent_id": id_of(&playlists, "Genres"),
+               "before_id": id_of(&playlists, "Genres / Techno")}),
+    );
+    assert_eq!(moved["path"], "Genres / Deep");
+    let playlists = client.tool("list_playlists", json!({}))["playlists"].clone();
+    let in_genres: Vec<&str> = playlists
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|list| list["path"].as_str())
+        .filter(|path| path.starts_with("Genres /"))
+        .collect();
+    assert_eq!(in_genres, ["Genres / Deep", "Genres / Techno"]);
+    client.tool(
+        "delete_playlist",
+        json!({"playlist_id": id_of(&playlists, "Genres / Techno")}),
+    );
+    let playlists = client.tool("list_playlists", json!({}))["playlists"].clone();
+    assert!(
+        playlists
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|list| list["path"] != "Genres / Techno")
+    );
+    client.tool("save_changes", json!({}));
+    let in_library_text = |sql: &str| -> String {
+        rusqlite::Connection::open(&database)
+            .unwrap()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    };
+    assert_eq!(
+        in_library_text("SELECT parentPlaylistPath FROM Smartlist WHERE title = 'Deep'"),
+        "Genres;"
+    );
+
+    // The tracks without a genre.
+    client.tool("set_genre", json!({"track_ids": [late], "genre": ""}));
+    let untagged = client.tool("search_tracks", json!({"without_genre": true}));
+    assert_eq!(titles(&untagged["tracks"]), ["Late Night"]);
 }

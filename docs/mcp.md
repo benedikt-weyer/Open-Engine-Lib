@@ -39,13 +39,13 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `list_recent_libraries` | The libraries the app opened lately (its `recent-libraries.toml`), and whether each can be reached | – |
 | `open_library`, `open_music_folder` | Open an Engine library or a folder of music (read only) | `OpenLibrary`, `OpenLocalFolder` |
 | `list_open_libraries`, `close_library` | Which are open and have unsaved changes; close one | `GetLibraryStatus`, `CloseLibrary` |
-| `search_tracks` | Words in title/artist/album/genre/path, artist, album, genre, BPM range, minimum stars, unanalysed only, within a playlist; sorted and paged | `ListTracks`, `ListPlaylists` |
+| `search_tracks` | Words in title/artist/album/genre/path, artist, album, genre, BPM range, minimum stars, unanalysed only, without a genre, within a playlist; sorted and paged | `ListTracks`, `ListPlaylists` |
 | `get_track` | Everything about a track, with its cues, loops and playlists | `ListTracks`, `GetCues`, `GetLoops`, `ListPlaylists` |
 | `list_playlists`, `get_playlist` | The tree (paths of titles, smart rules) and one playlist's tracks in order | `ListPlaylists`, `ListTracks` |
 | `create_playlist` | A playlist, optionally in another and with tracks | `CreatePlaylist`, `SetPlaylistTracks` |
 | `add_tracks_to_playlist`, `remove_tracks_from_playlist`, `set_playlist_tracks` | Change an ordinary playlist's tracks and their order | `SetPlaylistTracks` |
-| `rename_playlist`, `move_playlist`, `delete_playlist` | As in the sidebar | `RenamePlaylist`, `MovePlaylist`, `DeletePlaylist` |
-| `create_smart_playlist`, `update_smart_playlist` | Smart playlists from rules (`field`, `condition`, `value`) | `CreateSmartPlaylist`, `UpdateSmartPlaylist` |
+| `rename_playlist`, `move_playlist`, `delete_playlist` | As in the sidebar; smart playlists can be moved into an ordinary playlist (or the top level) and deleted too | `RenamePlaylist`, `MovePlaylist`, `DeletePlaylist` |
+| `create_smart_playlist`, `update_smart_playlist` | Smart playlists from rules (`field`, `condition`, `value`), at the top level or in an ordinary playlist (`parent_id`) | `CreateSmartPlaylist`, `UpdateSmartPlaylist` |
 | `set_rating` | Stars for several tracks | `SetRating` |
 | `set_genre`, `list_genres` | Set the genre of tracks (smart playlists follow); the genres in use and how many tracks have each | `SetGenre`, `ListTracks` |
 | `set_cues`, `set_loops` | Set or clear pads, keeping the other pads unless `replace_all` | `GetCues`/`SetCues`, `GetLoops`/`SetLoops` |
@@ -64,4 +64,4 @@ Each tool that needs tracks fetches the whole list from the backend (`ListTracks
 
 ## Tests
 
-`cargo test -p open-engine-mcp` runs the protocol's unit tests and `mcp/tests/stdio.rs`. That test starts the real server, which starts the real backend, over stdio, the way a client does. It opens a library, searches it, builds a playlist, rates a track, checks the unsaved changes and saves them to the library, then sets a genre (which a smart playlist follows) and syncs it to a second library. It needs `open-engine-backend` built next to the server. `cargo build` and `cargo test --workspace` build it.
+`cargo test -p open-engine-mcp` runs the protocol's unit tests and `mcp/tests/stdio.rs`. That test starts the real server, which starts the real backend, over stdio, the way a client does. It opens a library, searches it, builds a playlist, rates a track, checks the unsaved changes and saves them to the library, then sets a genre (which a smart playlist follows) and syncs it to a second library, and puts smart playlists in a folder (one made there, one moved in, one deleted). It needs `open-engine-backend` built next to the server. `cargo build` and `cargo test --workspace` build it.

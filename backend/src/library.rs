@@ -427,6 +427,7 @@ impl Library {
 
     /// Adds a smart playlist at the top level, after the smart playlists that are
     /// already there, and returns its index in `playlists`.
+    #[cfg(test)]
     pub fn create_smart_playlist(&self, title: &str, rules: &Rules) -> Result<usize, EditError> {
         self.create_smart_playlist_in(title, None, &rules.to_json())
     }
@@ -679,6 +680,14 @@ impl Library {
             new_parent_path: String,
             before_path: String,
         }
+        if self
+            .playlists()
+            .get(index)
+            .ok_or(EditError::NoSuchPlaylist)?
+            .smart
+        {
+            return self.move_smart_playlist(index, parent, before);
+        }
         let plan = {
             let playlists = self.playlists();
             let playlist = playlists.get(index).ok_or(EditError::NoSuchPlaylist)?;
@@ -844,6 +853,14 @@ impl Library {
     /// Deletes the playlist at `index` in `playlists` with everything in it, the
     /// playlists and smart playlists below it. The tracks stay in the library.
     pub fn delete_playlist(&self, index: usize) -> Result<(), EditError> {
+        if self
+            .playlists()
+            .get(index)
+            .ok_or(EditError::NoSuchPlaylist)?
+            .smart
+        {
+            return self.delete_smart_playlist(index);
+        }
         let (ids, uuids, path, parent_path) = {
             let playlists = self.playlists();
             let playlist = playlists.get(index).ok_or(EditError::NoSuchPlaylist)?;
@@ -934,6 +951,122 @@ impl Library {
 
         self.reload_playlists(&connection)?;
         Ok(())
+    }
+
+    /// Moves the smart playlist at `index` in `playlists` into `parent` (an index into
+    /// `playlists` of an ordinary playlist; `None` for the top level): in front of the smart
+    /// playlist `before` if there is one, which has to be one of that parent's, else after
+    /// the smart playlists that are there (as a new one goes). Returns its index afterwards.
+    ///
+    /// A smart playlist names its parent by path (`parentPlaylistPath`) and the smart
+    /// playlist after it by uuid (`nextListUuid`); the last one of a parent names the
+    /// ordinary playlist the block stands in front of (`nextPlaylistPath`). So it is taken
+    /// out of its chain (the one in front of it leads to what it led to, as in a delete)
+    /// and linked into the other one (as in a create, or in front of `before`).
+    pub fn move_smart_playlist(
+        &self,
+        index: usize,
+        parent: Option<usize>,
+        before: Option<usize>,
+    ) -> Result<usize, EditError> {
+        let (uuid, parent_path, before_uuid) = {
+            let playlists = self.playlists();
+            let playlist = playlists.get(index).ok_or(EditError::NoSuchPlaylist)?;
+            let uuid = playlist.uuid.clone().ok_or(EditError::NotSmart)?;
+            let parent_path = match parent {
+                Some(parent) => {
+                    let target = playlists.get(parent).ok_or(EditError::NoSuchPlaylist)?;
+                    if target.smart {
+                        return Err(EditError::IsSmart);
+                    }
+                    playlist_path(&playlists, parent)
+                }
+                None => String::new(),
+            };
+            let before_uuid = match before {
+                Some(before) => {
+                    let target = playlists.get(before).ok_or(EditError::NoSuchPlaylist)?;
+                    if before == index || target.parent != parent || !target.smart {
+                        return Err(EditError::BadMove);
+                    }
+                    target.uuid.clone()
+                }
+                None => None,
+            };
+            if playlists.iter().enumerate().any(|(other, sibling)| {
+                other != index && sibling.parent == parent && sibling.title == playlist.title
+            }) {
+                return Err(EditError::TitleTaken);
+            }
+            (uuid, parent_path, before_uuid)
+        };
+        cache::mark_edited(&self.cache).map_err(EditError::Cache)?;
+        let connection = self.connection.lock().expect("database lock");
+        let transaction = connection.unchecked_transaction()?;
+
+        // Out of its chain: parked on a link nobody else has (the unique constraint on
+        // parent, next path and next uuid allows no two with the same), then the one in
+        // front of it leads to what it led to.
+        let (next_uuid, next_path): (String, String) = transaction.query_row(
+            "SELECT COALESCE(nextListUuid, ''), COALESCE(nextPlaylistPath, '') FROM Smartlist \
+             WHERE listUuid = ?1",
+            [&uuid],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
+        transaction.execute(
+            "UPDATE Smartlist SET nextListUuid = ?1, nextPlaylistPath = '' WHERE listUuid = ?2",
+            (format!("moving-{uuid}"), &uuid),
+        )?;
+        transaction.execute(
+            "UPDATE Smartlist SET nextListUuid = ?1, nextPlaylistPath = ?2 WHERE nextListUuid = ?3",
+            (&next_uuid, &next_path, &uuid),
+        )?;
+
+        // Into the other one.
+        let (new_next_uuid, new_next_path) = match &before_uuid {
+            Some(before_uuid) => {
+                transaction.execute(
+                    "UPDATE Smartlist SET nextListUuid = ?1 WHERE nextListUuid = ?2",
+                    (&uuid, before_uuid),
+                )?;
+                (before_uuid.clone(), String::new())
+            }
+            None => {
+                let last: Option<(String, String)> = transaction
+                    .query_row(
+                        "SELECT listUuid, COALESCE(nextPlaylistPath, '') FROM Smartlist \
+                         WHERE COALESCE(parentPlaylistPath, '') = ?1 \
+                           AND COALESCE(nextListUuid, '') = '' AND listUuid != ?2 LIMIT 1",
+                        (&parent_path, &uuid),
+                        |row| Ok((row.get(0)?, row.get(1)?)),
+                    )
+                    .optional()?;
+                match last {
+                    Some((last_uuid, last_next_path)) => {
+                        transaction.execute(
+                            "UPDATE Smartlist SET nextListUuid = ?1, nextPlaylistPath = '' \
+                             WHERE listUuid = ?2",
+                            (&uuid, &last_uuid),
+                        )?;
+                        (String::new(), last_next_path)
+                    }
+                    None => (String::new(), String::new()),
+                }
+            }
+        };
+        transaction.execute(
+            "UPDATE Smartlist SET parentPlaylistPath = ?1, nextListUuid = ?2, \
+                                  nextPlaylistPath = ?3, lastEditTime = datetime('now') \
+             WHERE listUuid = ?4",
+            (&parent_path, &new_next_uuid, &new_next_path, &uuid),
+        )?;
+        transaction.commit()?;
+
+        self.reload_playlists(&connection)?;
+        self.playlists()
+            .iter()
+            .position(|playlist| playlist.uuid.as_deref() == Some(uuid.as_str()))
+            .ok_or(EditError::NoSuchPlaylist)
     }
 
     /// Moves the track `track` of the ordinary playlist at `index` in `playlists` in front of
@@ -3274,9 +3407,13 @@ mod tests {
             library.move_playlist(beta, None, Some(child)),
             Err(EditError::BadMove)
         ));
-        // A smart playlist is not moved, and nothing is moved into one.
+        // Nothing is moved into a smart playlist, a smart one neither.
         assert!(matches!(
-            library.move_playlist(index_of(&library, "Before"), None, None),
+            library.move_playlist(
+                index_of(&library, "Before"),
+                Some(index_of(&library, "In Child")),
+                None
+            ),
             Err(EditError::IsSmart)
         ));
         assert!(matches!(
@@ -3405,10 +3542,9 @@ mod tests {
             .unwrap();
         assert_eq!((entities, tracks), (0, 3));
 
-        assert!(matches!(
-            library.delete_playlist(0),
-            Err(EditError::IsSmart)
-        ));
+        // The smart playlist that is left goes too.
+        library.delete_playlist(0).unwrap();
+        assert!(library.playlists().is_empty());
         assert!(matches!(
             library.delete_playlist(5),
             Err(EditError::NoSuchPlaylist)
@@ -3585,6 +3721,122 @@ mod tests {
         assert!(matches!(
             library.delete_smart_playlist(0),
             Err(EditError::NotSmart)
+        ));
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_smart_playlist_moves_into_a_playlist_and_out_again() {
+        let (library, cache) = engine_library("smart-move");
+        // Into Alpha, after the smart playlist that is there.
+        let before = index_of(&library, "Before");
+        let alpha = index_of(&library, "Alpha");
+        let moved = library
+            .move_smart_playlist(before, Some(alpha), None)
+            .unwrap();
+        assert_eq!(
+            titles(&library),
+            ["Beta", "Alpha", "Child", "In Child", "In Alpha", "Before"]
+        );
+        assert_eq!(moved, 5);
+        assert_eq!(library.playlists()[moved].parent, Some(1));
+        assert_eq!(
+            smartlist_paths(&library),
+            [
+                ("Before".into(), "Alpha;".into(), "".into()),
+                ("In Alpha".into(), "Alpha;".into(), "".into()),
+                ("In Child".into(), "Alpha;Child;".into(), "".into()),
+            ]
+        );
+
+        // In front of the other one there, through `move_playlist`.
+        let moved = index_of(&library, "Before");
+        let in_alpha = index_of(&library, "In Alpha");
+        library
+            .move_playlist(moved, Some(1), Some(in_alpha))
+            .unwrap();
+        assert_eq!(
+            titles(&library),
+            ["Beta", "Alpha", "Child", "In Child", "Before", "In Alpha"]
+        );
+
+        // Back to the top level, which has no smart playlist now: after the playlists.
+        let moved = index_of(&library, "Before");
+        library.move_smart_playlist(moved, None, None).unwrap();
+        assert_eq!(
+            titles(&library),
+            ["Beta", "Alpha", "Child", "In Child", "In Alpha", "Before"]
+        );
+        assert_eq!(library.playlists()[5].parent, None);
+        assert_eq!(
+            smartlist_paths(&library)[0],
+            ("Before".into(), "".into(), "".into())
+        );
+        assert!(cache.join("edited").exists());
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_smart_playlist_is_made_in_a_playlist_and_deleted_like_one() {
+        let (library, cache) = engine_library("smart-in-parent");
+        let child = index_of(&library, "Child");
+        let new = library
+            .create_smart_playlist_in("New", Some(child), &rules("%x%").to_json())
+            .unwrap();
+        assert_eq!(
+            titles(&library),
+            [
+                "Beta", "Before", "Alpha", "Child", "In Child", "New", "In Alpha"
+            ]
+        );
+        assert_eq!(library.playlists()[new].parent, Some(child));
+
+        // `delete_playlist` deletes a smart playlist too.
+        library.delete_playlist(new).unwrap();
+        assert_eq!(
+            titles(&library),
+            ["Beta", "Before", "Alpha", "Child", "In Child", "In Alpha"]
+        );
+        let _ = std::fs::remove_dir_all(&cache);
+    }
+
+    #[test]
+    fn a_smart_playlist_does_not_move_where_it_can_not() {
+        let (library, cache) = engine_library("smart-move-refused");
+        let before = index_of(&library, "Before");
+        let in_child = index_of(&library, "In Child");
+        let alpha = index_of(&library, "Alpha");
+        let beta = index_of(&library, "Beta");
+        // Into a smart playlist.
+        assert!(matches!(
+            library.move_smart_playlist(before, Some(in_child), None),
+            Err(EditError::IsSmart)
+        ));
+        // In front of an ordinary playlist, or of a smart one somewhere else.
+        assert!(matches!(
+            library.move_smart_playlist(before, None, Some(beta)),
+            Err(EditError::BadMove)
+        ));
+        assert!(matches!(
+            library.move_smart_playlist(before, Some(alpha), Some(in_child)),
+            Err(EditError::BadMove)
+        ));
+        // Where one has its title.
+        library
+            .create_smart_playlist_in("In Alpha", None, &rules("%x%").to_json())
+            .unwrap();
+        let in_alpha = library
+            .playlists()
+            .iter()
+            .position(|p| p.title == "In Alpha" && p.parent.is_some())
+            .unwrap();
+        assert!(matches!(
+            library.move_smart_playlist(in_alpha, None, None),
+            Err(EditError::TitleTaken)
+        ));
+        assert!(matches!(
+            library.move_smart_playlist(99, None, None),
+            Err(EditError::NoSuchPlaylist)
         ));
         let _ = std::fs::remove_dir_all(&cache);
     }

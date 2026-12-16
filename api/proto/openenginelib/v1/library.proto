@@ -81,13 +81,14 @@ service LibraryService {
   // are the files' tags, which are not written), NOT_FOUND for an unknown track id (nothing
   // changes then), INTERNAL if the database can't be written.
   rpc SetGenre(SetGenreRequest) returns (SetGenreResponse);
-  // Adds a smart playlist to the working copy, at the top level after the smart
-  // playlists that are there. Playlist ids after it change: the answer has the new list
-  // of playlists. The source is not touched until `SyncToSource`.
+  // Adds a smart playlist to the working copy, in the ordinary playlist `parent_id` or at
+  // the top level, after the smart playlists that are there. Playlist ids after it change:
+  // the answer has the new list of playlists. The source is not touched until `SyncToSource`.
   // Errors: FAILED_PRECONDITION if no library is open or it has no smart playlists
-  // (too old), INVALID_ARGUMENT for an empty title or rules that are not valid,
-  // ALREADY_EXISTS if a top-level playlist has the title, INTERNAL if the database can't
-  // be written.
+  // (too old), INVALID_ARGUMENT for an empty title, rules that are not valid or a parent
+  // that is a smart playlist, NOT_FOUND for an unknown parent, ALREADY_EXISTS if the
+  // parent (or the top level) has a playlist with the title, INTERNAL if the database
+  // can't be written.
   rpc CreateSmartPlaylist(CreateSmartPlaylistRequest) returns (SmartPlaylistEdited);
   // Changes the title and rules of a smart playlist in the working copy. Errors as for
   // `CreateSmartPlaylist`, and NOT_FOUND for an unknown playlist id, INVALID_ARGUMENT
@@ -105,8 +106,8 @@ service LibraryService {
   // and INVALID_ARGUMENT for a smart playlist (see `UpdateSmartPlaylist`).
   rpc RenamePlaylist(RenamePlaylistRequest) returns (PlaylistsEdited);
   // Deletes a playlist from the working copy, with the playlists and smart playlists
-  // in it. Its tracks stay in the library. Playlist ids after it change. Errors as for
-  // `RenamePlaylist`.
+  // in it, or a smart playlist. Its tracks stay in the library. Playlist ids after it
+  // change. Errors as for `RenamePlaylist`, except that a smart playlist is deleted.
   rpc DeletePlaylist(DeletePlaylistRequest) returns (PlaylistsEdited);
   // Moves a playlist in the working copy, with the playlists and smart playlists in it:
   // to the end of the playlists of `parent_id` (the top level if unset), or in front of
@@ -114,10 +115,14 @@ service LibraryService {
   // playlists that stood in front of the playlist are in front of the one after it now;
   // the ones in front of `before_id` are in front of the playlist. The playlist's id
   // changes (`playlist_id` of the answer has the new one), and so do others'.
+  // A smart playlist moves the same way, into an ordinary playlist (or the top level):
+  // after the smart playlists there, or in front of `before_id`, which then has to be a
+  // smart playlist of that parent.
   // Errors: FAILED_PRECONDITION if no library is open or it is a folder of music,
-  // NOT_FOUND for an unknown id, INVALID_ARGUMENT for a smart playlist, a parent that is
-  // the playlist or in it, or a `before_id` that is not the parent's, ALREADY_EXISTS if
-  // the new parent has a playlist with the title, INTERNAL if the database can't be written.
+  // NOT_FOUND for an unknown id, INVALID_ARGUMENT for a parent that is a smart playlist,
+  // the playlist or in it, or a `before_id` that is not the parent's (or, for a smart
+  // playlist, not a smart one), ALREADY_EXISTS if the new parent has a playlist with the
+  // title, INTERNAL if the database can't be written.
   rpc MovePlaylist(MovePlaylistRequest) returns (PlaylistsEdited);
   // Moves a track within an ordinary playlist of the working copy: in front of the track
   // `before_track_id`, or to the end if that is unset. Only the order changes. Playlist ids
@@ -426,6 +431,8 @@ message SetGenreResponse {
 message CreateSmartPlaylistRequest {
   string title = 1;
   SmartRules rules = 2;
+  // `Playlist.id` of the ordinary playlist to put it in; unset for the top level.
+  optional uint32 parent_id = 3;
 }
 message UpdateSmartPlaylistRequest {
   // `Playlist.id` of a smart playlist.

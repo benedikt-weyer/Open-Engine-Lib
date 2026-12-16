@@ -254,6 +254,7 @@ impl Session {
         let bpm_max = args.opt_f64("bpm_max")?;
         let min_stars = args.opt_f64("min_stars")?;
         let unanalysed = args.opt_bool("unanalysed_only")?.unwrap_or(false);
+        let without_genre = args.opt_bool("without_genre")?.unwrap_or(false);
         let (offset, limit) = args.page(50)?;
 
         // In a playlist's order, or the library's.
@@ -294,6 +295,7 @@ impl Session {
                             .is_some_and(|rating| f64::from(rating) >= min * 20.0 - 0.5)
                     })
                     && (!unanalysed || (track.analysis == 0 && !track.streaming))
+                    && (!without_genre || track.genre.trim().is_empty())
             })
             .collect();
         match args.opt_string("sort_by")?.as_deref() {
@@ -560,6 +562,7 @@ impl Session {
             .create_smart_playlist(CreateSmartPlaylistRequest {
                 title: args.string("title")?,
                 rules: Some(rules),
+                parent_id: args.opt_u32("parent_id")?,
             })
             .await?
             .into_inner();
@@ -1541,6 +1544,7 @@ pub fn definitions() -> Vec<Value> {
                 "bpm_max": {"type": "number"},
                 "min_stars": {"type": "number", "description": "0 to 5."},
                 "unanalysed_only": {"type": "boolean", "description": "Only tracks with a file and no analysis (no beatgrid, BPM or key)."},
+                "without_genre": {"type": "boolean", "description": "Only tracks that have no genre."},
                 "playlist_id": {"type": "integer", "description": "Only the tracks of this playlist, in its order."},
                 "sort_by": {"type": "string", "enum": ["title", "artist", "bpm", "length", "rating"], "description": "Else in library (or playlist) order."},
                 "limit": {"type": "integer", "description": "Default 50, at most 500."},
@@ -1655,11 +1659,11 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "move_playlist",
             title: "Move a playlist",
-            description: "Moves an ordinary playlist, with the playlists in it, to the end of another parent's playlists (or of the top level), or in front of one of that parent's playlists. It gets a new id (in the answer), and other playlists' ids change.",
+            description: "Moves a playlist, with the playlists in it, to the end of another parent's playlists (or of the top level), or in front of one of that parent's playlists. A smart playlist moves into an ordinary playlist (or the top level) the same way: after the smart playlists there, or in front of one of them (before_id must then be a smart playlist). It gets a new id (in the answer), and other playlists' ids change.",
             properties: json!({
                 "playlist_id": {"type": "integer"},
                 "parent_id": {"type": "integer", "description": "The new parent; the top level if not given."},
-                "before_id": {"type": "integer", "description": "A playlist of that parent to put it in front of; the end if not given."},
+                "before_id": {"type": "integer", "description": "A playlist of that parent to put it in front of (a smart one for a smart playlist); the end if not given."},
             }),
             required: &["playlist_id"],
             read_only: false,
@@ -1669,7 +1673,7 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "delete_playlist",
             title: "Delete a playlist",
-            description: "Deletes a playlist with the playlists and smart playlists in it. Its tracks stay in the library. The ids of the playlists after it change.",
+            description: "Deletes a playlist with the playlists and smart playlists in it, or a smart playlist. Its tracks stay in the library. The ids of the playlists after it change.",
             properties: json!({"playlist_id": {"type": "integer"}}),
             required: &["playlist_id"],
             read_only: false,
@@ -1679,9 +1683,10 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "create_smart_playlist",
             title: "Create a smart playlist",
-            description: "Adds a smart playlist at the top level: its tracks are the ones that match all (or any) of its rules, and stay up to date. Answers its id and how many tracks match.",
+            description: "Adds a smart playlist, at the top level or in an ordinary playlist, after the smart playlists there: its tracks are the ones that match all (or any) of its rules, in the whole library (not only the parent's tracks), and stay up to date. Answers its id and how many tracks match.",
             properties: json!({
                 "title": {"type": "string"},
+                "parent_id": {"type": "integer", "description": "The ordinary playlist to put it in; the top level if not given."},
                 "match": {"type": "string", "enum": ["all", "any"], "description": "Default all."},
                 "rules": rules.clone(),
             }),

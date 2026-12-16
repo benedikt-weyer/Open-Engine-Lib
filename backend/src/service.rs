@@ -475,7 +475,11 @@ impl LibraryService for Service {
         let request = request.into_inner();
         let rules = rules_from(request.rules)?;
         edited(library, move |library| {
-            library.create_smart_playlist(&request.title, &rules)
+            library.create_smart_playlist_in(
+                &request.title,
+                request.parent_id.map(|id| id as usize),
+                &rules.to_json(),
+            )
         })
         .await
     }

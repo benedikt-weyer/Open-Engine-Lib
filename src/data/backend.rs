@@ -452,6 +452,7 @@ pub async fn create_smart_playlist(
         .create_smart_playlist(CreateSmartPlaylistRequest {
             title,
             rules: Some(rules),
+            parent_id: None,
         })
         .await
         .map_err(describe)?

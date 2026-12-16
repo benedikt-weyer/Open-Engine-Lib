@@ -689,6 +689,7 @@ async fn sets_genres_in_the_working_copy_and_smart_playlists_follow() {
                     param: "%house%".into(),
                 }],
             }),
+            parent_id: None,
         })
         .await
         .unwrap()
@@ -815,6 +816,7 @@ async fn adds_and_changes_smart_playlists() {
         .create_smart_playlist(CreateSmartPlaylistRequest {
             title: "Houses".into(),
             rules: Some(rules("house")),
+            parent_id: None,
         })
         .await
         .unwrap()
@@ -855,6 +857,7 @@ async fn adds_and_changes_smart_playlists() {
                 .create_smart_playlist(CreateSmartPlaylistRequest {
                     title: "Techs".into(),
                     rules: Some(rules("x")),
+                    parent_id: None,
                 })
                 .await
         ),
@@ -866,6 +869,7 @@ async fn adds_and_changes_smart_playlists() {
                 .create_smart_playlist(CreateSmartPlaylistRequest {
                     title: " ".into(),
                     rules: Some(rules("x")),
+                    parent_id: None,
                 })
                 .await
         ),
@@ -877,6 +881,7 @@ async fn adds_and_changes_smart_playlists() {
                 .create_smart_playlist(CreateSmartPlaylistRequest {
                     title: "No rules".into(),
                     rules: None,
+                    parent_id: None,
                 })
                 .await
         ),
