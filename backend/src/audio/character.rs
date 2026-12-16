@@ -259,7 +259,7 @@ pub fn analyze(path: &Path, models: &Path, bpm: Option<f64>) -> Result<Character
 
 /// The audio of the file at `path`, at `rate`, with `channels` interleaved, as ffmpeg
 /// decodes and resamples it.
-fn decode(path: &Path, rate: u32, channels: u32) -> Result<Vec<f32>, String> {
+pub(crate) fn decode(path: &Path, rate: u32, channels: u32) -> Result<Vec<f32>, String> {
     if !path.is_file() {
         return Err(format!("there is no file at {}", path.display()));
     }

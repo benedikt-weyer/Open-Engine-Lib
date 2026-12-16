@@ -22,7 +22,7 @@ use open_engine_api::v1::{
     AnalysisOrigin as AnalysisOriginState, AnalyzeTrackRequest, AnalyzeTrackResponse,
     BeginScratchRequest, CancelLearnRequest, ClearBindingRequest, CloseLibraryRequest,
     ControllerAction, ControllerState, CreatePlaylistRequest, CreateProfileRequest,
-    CreateSmartPlaylistRequest, DeletePlaylistRequest, DeleteProfileRequest,
+    CreateSmartPlaylistRequest, DeletePlaylistRequest, DeleteProfileRequest, DetectCuesRequest,
     DetectTrackTagsRequest, EndScratchRequest, GetAlbumArtRequest, GetCuesRequest, GetInfoRequest,
     GetLibraryStatusRequest, GetLibrarySyncDiffRequest, GetLibrarySyncDiffResponse,
     GetLoopsRequest, GetOriginPrefixRequest, GetOriginPrefixResponse, GetProgressRequest,
@@ -803,6 +803,42 @@ pub async fn detect_track_tags(
         ),
         errors,
     ))
+}
+
+/// What `detect_cues` found for a track: its id, how many cues it has now, how many were
+/// written, and why it could not be analysed if it could not.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DetectedCues {
+    pub track: u32,
+    pub cue_count: u32,
+    pub written: u32,
+    pub error: Option<String>,
+}
+
+/// Sets hot cues of tracks from their structure (pads 1 to 6, only empty ones).
+pub async fn detect_cues(
+    mut backend: Backend,
+    track_ids: Vec<u32>,
+) -> Result<Vec<DetectedCues>, String> {
+    let answer = backend
+        .library
+        .detect_cues(DetectCuesRequest {
+            track_ids,
+            overwrite: false,
+        })
+        .await
+        .map_err(describe)?
+        .into_inner();
+    Ok(answer
+        .tracks
+        .into_iter()
+        .map(|track| DetectedCues {
+            track: track.track_id,
+            cue_count: track.cue_count,
+            written: track.written,
+            error: track.error,
+        })
+        .collect())
 }
 
 /// What `set_track_tags` answers: the playlists, and the tracks' fields by track id.

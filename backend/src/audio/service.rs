@@ -22,6 +22,7 @@ use crate::overview;
 use crate::player::Start;
 use crate::separate;
 use crate::stems::{Key, STEMS};
+use crate::structure;
 use crate::waveform::{self, AnalyzeError, Gains, Peaks, Split};
 
 /// How many MIDI messages wait for the library process before the ones of a busy control
@@ -427,6 +428,67 @@ impl AudioService for Service {
             aggressive: features.aggressive,
             engagement: features.engagement,
             relaxed: features.relaxed,
+        }))
+    }
+
+    async fn analyze_structure(
+        &self,
+        request: Request<api::AudioAnalyzeStructureRequest>,
+    ) -> Result<Response<api::AudioStructure>, Status> {
+        let request = request.into_inner();
+        if request.markers.len() < 2 {
+            return Err(Status::invalid_argument(
+                "the beatgrid needs at least two markers",
+            ));
+        }
+        let path = resolve(&request.path, &request.fallback_path);
+        if !path.is_file() {
+            return Err(Status::not_found(format!(
+                "there is no file at {}",
+                path.display()
+            )));
+        }
+        let markers: Vec<(f64, i64)> = request
+            .markers
+            .iter()
+            .map(|marker| (marker.seconds, marker.beat_number))
+            .collect();
+        // Decoding and the spectrogram take seconds: not on the async threads.
+        let found = tokio::task::spawn_blocking(move || {
+            structure::analyze(&path, &structure::beats(&markers))
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?
+        .map_err(|error| {
+            if error.contains("too short") {
+                Status::invalid_argument(error)
+            } else {
+                Status::internal(error)
+            }
+        })?;
+        Ok(Response::new(api::AudioStructure {
+            cues: found
+                .cues
+                .iter()
+                .map(|&(cue, seconds)| {
+                    let (pad, label, color) = structure::CUES[cue];
+                    api::StructureCue {
+                        pad: u32::from(pad),
+                        label: label.to_owned(),
+                        position_seconds: seconds,
+                        color,
+                    }
+                })
+                .collect(),
+            sections: found
+                .sections
+                .iter()
+                .map(|&(start, end, kind)| api::StructureSection {
+                    start_seconds: start,
+                    end_seconds: end,
+                    kind: format!("{kind:?}").to_lowercase(),
+                })
+                .collect(),
         }))
     }
 

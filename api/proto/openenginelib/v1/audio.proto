@@ -43,6 +43,14 @@ service AudioService {
   // says where they are looked for), INVALID_ARGUMENT for a track too short to say, INTERNAL
   // if it can't be decoded or a model fails.
   rpc AnalyzeCharacter(AudioAnalyzeCharacterRequest) returns (AudioCharacter);
+  // Hot cues from the structure of an audio file on its beatgrid: where to mix in (A), the
+  // breakdowns (B, E) and drops (D, F), and where to mix out (C), from the low, mid and high
+  // bands of each bar (see docs/architecture.md). A cue that is not clearly there is not
+  // given. Takes a few seconds.
+  // Errors: NOT_FOUND if there is no file at `path` or at `fallback_path`, INVALID_ARGUMENT
+  // for fewer than two markers or a grid that covers too little of the track, INTERNAL if it
+  // can't be decoded.
+  rpc AnalyzeStructure(AudioAnalyzeStructureRequest) returns (AudioStructure);
   // The messages of the MIDI controllers that are connected, and which ones are, until the
   // call is dropped (which is also when the process stops listening). The audio process
   // only reports what the hardware sends; what it means is for the library process to say.
@@ -122,6 +130,42 @@ message AudioCharacter {
   double aggressive = 8;
   double engagement = 9;
   double relaxed = 10;
+}
+
+message AudioAnalyzeStructureRequest {
+  string path = 1;
+  // As in `QueueEntry`.
+  string fallback_path = 2;
+  // The markers of the track's beatgrid (beats are evenly spaced between them; a bar starts
+  // at a beat number divisible by four).
+  repeated StructureMarker markers = 3;
+}
+
+message StructureMarker {
+  double seconds = 1;
+  int64 beat_number = 2;
+}
+
+message AudioStructure {
+  repeated StructureCue cues = 1;
+  repeated StructureSection sections = 2;
+}
+
+message StructureCue {
+  // The pad, 1 to 6: 1 mix in (A), 2 breakdown 1 (B), 3 mix out (C), 4 drop 1 (D),
+  // 5 breakdown 2 (E), 6 drop 2 (F).
+  uint32 pad = 1;
+  string label = 2;
+  double position_seconds = 3;
+  // `0xAARRGGBB`: green to mix, blue a breakdown, red a drop.
+  uint32 color = 4;
+}
+
+message StructureSection {
+  double start_seconds = 1;
+  double end_seconds = 2;
+  // "full", "beat", "break" or "quiet".
+  string kind = 3;
 }
 
 message AudioAnalyzeTrackRequest {

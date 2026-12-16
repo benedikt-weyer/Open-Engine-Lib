@@ -21,6 +21,7 @@ mod scratch;
 mod separate;
 mod service;
 mod stems;
+mod structure;
 mod waveform;
 
 use std::process::ExitCode;

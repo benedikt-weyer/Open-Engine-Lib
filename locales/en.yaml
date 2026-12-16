@@ -299,6 +299,8 @@ genre_save: Save
 genre_failed: "Could not change the genre: {error}"
 track_menu_tags: Edit energy, set position, vocal…
 track_menu_detect_tags: Detect energy and vocals
+track_menu_detect_cues: Detect hot cues
+cues_detect_failed: "Could not detect hot cues: {error}"
 tags_detect_failed: "Could not detect energy and vocals: {error}"
 tags_heading: Energy, set position, vocal
 tags_for: "Track: {title}"

@@ -101,6 +101,15 @@ service LibraryService {
   // or ONNX Runtime are not installed (nothing more is tried then), NOT_FOUND for an unknown
   // track id, INTERNAL if the database can't be written.
   rpc DetectTrackTags(DetectTrackTagsRequest) returns (DetectTrackTagsResponse);
+  // Sets hot cues of tracks from their structure (the audio process's `AnalyzeStructure` on
+  // the track's beatgrid, one track after the other): pad 1 mix in, 2 breakdown 1, 3 mix out,
+  // 4 drop 1, 5 breakdown 2, 6 drop 2, each only if it is found, and only on pads that are
+  // empty unless `overwrite`. A track without a beatgrid or that can't be analysed is
+  // reported in its entry and the others go on. The cues go to the working copy, like
+  // `SetCues`.
+  // Errors: FAILED_PRECONDITION if no library is open or it is a folder of music, NOT_FOUND
+  // for an unknown track id, INTERNAL if the database can't be written.
+  rpc DetectCues(DetectCuesRequest) returns (DetectCuesResponse);
   // Adds a smart playlist to the working copy, in the ordinary playlist `parent_id` or at
   // the top level, after the smart playlists that are there. Playlist ids after it change:
   // the answer has the new list of playlists. The source is not touched until `SyncToSource`.
@@ -481,6 +490,27 @@ message SetTrackTagsResponse {
   // The tracks of the request as they are now.
   repeated TrackTagState tracks = 3;
 }
+message DetectCuesRequest {
+  // `Track.id`s.
+  repeated uint32 track_ids = 1;
+  // Replace cues on pads 1 to 6 that are set already.
+  bool overwrite = 2;
+}
+message DetectedCues {
+  uint32 track_id = 1;
+  // Why the track could not be analysed; the rest is unset then.
+  optional string error = 2;
+  // The cues found (whether or not their pad was free).
+  repeated Cue found = 3;
+  // How many of them were written.
+  uint32 written = 4;
+  // How many cues the track has now.
+  uint32 cue_count = 5;
+}
+message DetectCuesResponse {
+  repeated DetectedCues tracks = 1;
+}
+
 message DetectTrackTagsRequest {
   // `Track.id`s.
   repeated uint32 track_ids = 1;

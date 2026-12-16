@@ -495,6 +495,135 @@ impl LibraryService for Service {
         .map_err(edit_status)
     }
 
+    async fn detect_cues(
+        &self,
+        request: Request<api::DetectCuesRequest>,
+    ) -> Result<Response<api::DetectCuesResponse>, Status> {
+        let library = self.engine_library()?;
+        let request = request.into_inner();
+        if let Some(&id) = request
+            .track_ids
+            .iter()
+            .find(|&&id| id as usize >= library.tracks.len())
+        {
+            return Err(Status::not_found(format!("unknown track id {id}")));
+        }
+        let mut audio = self.audio()?;
+        let origins = {
+            let library = Arc::clone(&library);
+            tokio::task::spawn_blocking(move || library.origins())
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?
+        };
+
+        let mut tracks = Vec::with_capacity(request.track_ids.len());
+        for &id in &request.track_ids {
+            let index = id as usize;
+            let track = &library.tracks[index];
+            let failed = |error: String| api::DetectedCues {
+                track_id: id,
+                error: Some(error),
+                cue_count: library.cue_count(index),
+                ..Default::default()
+            };
+            if track.streaming {
+                tracks.push(failed("a streaming track has no file here".into()));
+                continue;
+            }
+            let grid = {
+                let library = Arc::clone(&library);
+                tokio::task::spawn_blocking(move || library.beat_grid(index))
+                    .await
+                    .map_err(|error| Status::internal(error.to_string()))?
+                    .map_err(|error| Status::internal(error.to_string()))?
+            };
+            let Some(grid) = grid else {
+                tracks.push(failed("the track has no beatgrid: analyse it first".into()));
+                continue;
+            };
+            let found = audio
+                .analyze_structure(api::AudioAnalyzeStructureRequest {
+                    path: track.path.display().to_string(),
+                    fallback_path: track
+                        .origin_key
+                        .as_ref()
+                        .and_then(|key| origins.get(key))
+                        .cloned()
+                        .unwrap_or_default(),
+                    markers: grid
+                        .iter()
+                        .map(|marker| api::StructureMarker {
+                            seconds: marker.position_seconds,
+                            beat_number: marker.beat_number,
+                        })
+                        .collect(),
+                })
+                .await;
+            let found = match found {
+                Ok(found) => found.into_inner(),
+                Err(status) => {
+                    tracks.push(failed(status.message().to_owned()));
+                    continue;
+                }
+            };
+            let wanted: Vec<Cue> = found
+                .cues
+                .iter()
+                .map(|cue| Cue {
+                    slot: cue.pad as usize - 1,
+                    label: cue.label.clone(),
+                    position_seconds: cue.position_seconds,
+                    color: cue.color,
+                })
+                .collect();
+            let library = Arc::clone(&library);
+            let overwrite = request.overwrite;
+            let (written, count) = tokio::task::spawn_blocking(move || {
+                let mut cues = library.cues(index).map_err(EditError::Database)?;
+                let mut written = 0;
+                for cue in &wanted {
+                    let taken = cues.iter().position(|have| have.slot == cue.slot);
+                    match taken {
+                        Some(at) if overwrite => {
+                            cues[at] = cue.clone();
+                            written += 1;
+                        }
+                        Some(_) => {}
+                        None => {
+                            cues.push(cue.clone());
+                            written += 1;
+                        }
+                    }
+                }
+                if written > 0 {
+                    cues.sort_by_key(|cue| cue.slot);
+                    library.set_cues(index, &cues)?;
+                }
+                Ok::<_, EditError>((written, library.cue_count(index)))
+            })
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?
+            .map_err(edit_status)?;
+            tracks.push(api::DetectedCues {
+                track_id: id,
+                error: None,
+                found: found
+                    .cues
+                    .iter()
+                    .map(|cue| api::Cue {
+                        slot: cue.pad - 1,
+                        label: cue.label.clone(),
+                        position_seconds: cue.position_seconds,
+                        color_argb: cue.color,
+                    })
+                    .collect(),
+                written,
+                cue_count: count,
+            });
+        }
+        Ok(Response::new(api::DetectCuesResponse { tracks }))
+    }
+
     async fn detect_track_tags(
         &self,
         request: Request<api::DetectTrackTagsRequest>,

@@ -507,6 +507,9 @@ pub enum Message {
     /// The track menu's "Detect energy and vocals": analyses the track's audio.
     TrackMenuDetectTags,
     TagsDetected(Result<(backend::TagsSet, Vec<String>), String>),
+    /// The track menu's "Detect hot cues": sets pads 1 to 6 from the track's structure.
+    TrackMenuDetectCues,
+    CuesDetected(Result<Vec<backend::DetectedCues>, String>),
     TrackRemovedFromPlaylist(Result<backend::PlaylistsEdited, String>),
     TracksRemoved(Result<open_engine_api::v1::RemoveTracksResponse, String>),
     /// The button that removes the streaming songs: the first press asks to be pressed again.
@@ -1883,6 +1886,8 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::TagsSet(..)
         | Message::TrackMenuDetectTags
         | Message::TagsDetected(..)
+        | Message::TrackMenuDetectCues
+        | Message::CuesDetected(..)
         | Message::TrackRemovedFromPlaylist(..)
         | Message::TracksRemoved(..) => handlers::track_menu::handle(state, message),
         Message::MigrateOrigins

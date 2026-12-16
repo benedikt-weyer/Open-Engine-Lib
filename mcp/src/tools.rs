@@ -10,13 +10,13 @@ use std::path::PathBuf;
 use open_engine_api::CUE_PAD_COLORS;
 use open_engine_api::v1::{
     AnalyzeTrackRequest, CloseLibraryRequest, CreatePlaylistRequest, CreateSmartPlaylistRequest,
-    Cue, DeletePlaylistRequest, DetectTrackTagsRequest, GetCuesRequest, GetLibraryStatusRequest,
-    GetLibrarySyncDiffRequest, GetLoopsRequest, GetStatusRequest, GetSyncDiffRequest,
-    ListPlaylistsRequest, ListTracksRequest, Loop, MovePlaylistRequest, OpenLibraryRequest,
-    OpenLocalFolderRequest, PlayRequest, Playlist, PullFromSourceRequest, RenamePlaylistRequest,
-    SetCuesRequest, SetGenreRequest, SetLoopsRequest, SetPlaylistTracksRequest, SetPosition,
-    SetRatingRequest, SetTrackTagsRequest, SmartRule, SmartRules, StopRequest,
-    SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
+    Cue, DeletePlaylistRequest, DetectCuesRequest, DetectTrackTagsRequest, GetCuesRequest,
+    GetLibraryStatusRequest, GetLibrarySyncDiffRequest, GetLoopsRequest, GetStatusRequest,
+    GetSyncDiffRequest, ListPlaylistsRequest, ListTracksRequest, Loop, MovePlaylistRequest,
+    OpenLibraryRequest, OpenLocalFolderRequest, PlayRequest, Playlist, PullFromSourceRequest,
+    RenamePlaylistRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
+    SetPlaylistTracksRequest, SetPosition, SetRatingRequest, SetTrackTagsRequest, SmartRule,
+    SmartRules, StopRequest, SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
     UpdateSmartPlaylistRequest, Vocal,
 };
 use serde::Deserialize;
@@ -123,6 +123,7 @@ impl Session {
             "set_genre" => self.set_genre(args).await,
             "set_track_tags" => self.set_track_tags(args).await,
             "detect_track_tags" => self.detect_track_tags(args).await,
+            "detect_cues" => self.detect_cues(args).await,
             "list_genres" => self.list_genres(args).await,
             "sync_to_library" => self.sync_to_library(args).await,
             "set_cues" => self.set_cues(args).await,
@@ -693,6 +694,64 @@ impl Session {
         }))
     }
 
+    async fn detect_cues(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let overwrite = args.opt_bool("overwrite")?.unwrap_or(false);
+        let limit = args.opt_u32("limit")?.unwrap_or(100).clamp(1, 500) as usize;
+        let offset = args.opt_u32("offset")?.unwrap_or(0) as usize;
+        let tracks = list_tracks(&mut client).await?;
+        let wanted: Vec<u32> = match (
+            args.opt_u32_list("track_ids")?,
+            args.opt_u32("playlist_id")?,
+        ) {
+            (Some(ids), None) => ids,
+            (None, Some(id)) => {
+                let playlists = list_playlists(&mut client).await?;
+                playlist(&playlists, id)?.track_ids.clone()
+            }
+            _ => return Err("give track_ids or playlist_id".into()),
+        };
+        let now: Vec<u32> = wanted.iter().copied().skip(offset).take(limit).collect();
+        let done = client
+            .detect_cues(DetectCuesRequest {
+                track_ids: now.clone(),
+                overwrite,
+            })
+            .await?
+            .into_inner();
+        let found: Vec<Value> = done
+            .tracks
+            .iter()
+            .map(|track| {
+                let title = tracks
+                    .get(track.track_id as usize)
+                    .map(|t| t.title.clone())
+                    .unwrap_or_default();
+                match &track.error {
+                    Some(error) => json!({"id": track.track_id, "title": title, "error": error}),
+                    None => json!({
+                        "id": track.track_id,
+                        "title": title,
+                        "cues": track.found.iter().map(|cue| json!({
+                            "pad": cue.slot + 1,
+                            "label": cue.label,
+                            "at": minutes_precise(cue.position_seconds),
+                        })).collect::<Vec<_>>(),
+                        "written": track.written,
+                    }),
+                }
+            })
+            .collect();
+        let next = offset + now.len();
+        Ok(json!({
+            "analysed": now.len(),
+            "remaining": wanted.len().saturating_sub(next),
+            "next_offset": (next < wanted.len()).then_some(next),
+            "tracks": found,
+            "note": "pads 1-6: mix in, breakdown 1, mix out, drop 1, breakdown 2, drop 2; only cues found and only on empty pads unless overwrite; written to the working copy",
+        }))
+    }
+
     async fn detect_track_tags(&mut self, args: &Args<'_>) -> Outcome {
         let mut client = self.library(args).await?;
         let overwrite = args.opt_bool("overwrite")?.unwrap_or(false);
@@ -1250,6 +1309,12 @@ fn note_left_out(answer: &mut Value, wanted: usize, got: usize) {
 
 fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
+}
+
+/// `m:ss.s`, for a cue position.
+fn minutes_precise(seconds: f64) -> String {
+    let whole = seconds.max(0.0);
+    format!("{}:{:04.1}", (whole / 60.0) as u32, whole % 60.0)
 }
 
 fn round2(value: f64) -> f64 {
@@ -1957,6 +2022,22 @@ pub fn definitions() -> Vec<Value> {
                 "vocal": {"type": "string", "enum": ["yes", "no", "none"], "description": "yes: vocal, no: instrumental, none: clears it."},
             }),
             required: &["track_ids"],
+            read_only: false,
+            destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "detect_cues",
+            title: "Detect hot cues",
+            description: "Sets hot cues from tracks' structure, found from the audio on their beatgrid: pad 1 mix in (first kick), 2 breakdown 1, 3 mix out (where the last beat-only section starts), 4 drop 1, 5 breakdown 2, 6 drop 2. Only cues that are clearly there are set (songs without breakdowns and drops get fewer), and only on empty pads unless overwrite. Tracks need a beatgrid (analyse_track first). A few seconds a track; at most `limit` tracks a call: call again with `next_offset` while `remaining` is above 0.",
+            properties: json!({
+                "track_ids": ids("The tracks."),
+                "playlist_id": {"type": "integer", "description": "Instead of track_ids: the tracks of this playlist."},
+                "overwrite": {"type": "boolean", "description": "Replace cues on pads 1-6 that are set. Default false."},
+                "limit": {"type": "integer", "description": "Tracks in this call; default 100, at most 500."},
+                "offset": {"type": "integer", "description": "Where to go on in the list (next_offset of the last call)."},
+            }),
+            required: &[],
             read_only: false,
             destructive: false,
             library: true,

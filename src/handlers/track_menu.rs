@@ -268,6 +268,42 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
                 state.backend_error = Some(fill(&strings.tags_detect_failed, &[("error", &error)]));
             }
         },
+        Message::TrackMenuDetectCues => {
+            let Some(menu) = state.track_menu.take() else {
+                return Task::none();
+            };
+            if state.locked() {
+                return Task::none();
+            }
+            if let Some(backend) = state.backend() {
+                return Task::perform(
+                    backend::detect_cues(backend, vec![menu.track]),
+                    Message::CuesDetected,
+                );
+            }
+        }
+        Message::CuesDetected(result) => {
+            let strings = state.config.effective().language.strings();
+            match result {
+                Ok(tracks) => {
+                    state.backend_error = tracks.iter().find_map(|track| {
+                        track
+                            .error
+                            .as_ref()
+                            .map(|error| fill(&strings.cues_detect_failed, &[("error", error)]))
+                    });
+                    if let LibraryState::Open(browser) = &mut state.library {
+                        for track in &tracks {
+                            browser.set_cue_count(track.track, track.cue_count);
+                        }
+                    }
+                }
+                Err(error) => {
+                    state.backend_error =
+                        Some(fill(&strings.cues_detect_failed, &[("error", &error)]));
+                }
+            }
+        }
         Message::TrackMenuAnalyse | Message::TrackMenuStems => {
             let Some(menu) = state.track_menu.take() else {
                 return Task::none();
