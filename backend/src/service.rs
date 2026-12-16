@@ -501,126 +501,20 @@ impl LibraryService for Service {
     ) -> Result<Response<api::DetectCuesResponse>, Status> {
         let library = self.engine_library()?;
         let request = request.into_inner();
-        if let Some(&id) = request
-            .track_ids
-            .iter()
-            .find(|&&id| id as usize >= library.tracks.len())
-        {
-            return Err(Status::not_found(format!("unknown track id {id}")));
-        }
-        let mut audio = self.audio()?;
-        let origins = {
-            let library = Arc::clone(&library);
-            tokio::task::spawn_blocking(move || library.origins())
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?
-        };
-
-        let mut tracks = Vec::with_capacity(request.track_ids.len());
-        for &id in &request.track_ids {
-            let index = id as usize;
-            let track = &library.tracks[index];
-            let failed = |error: String| api::DetectedCues {
-                track_id: id,
-                error: Some(error),
-                cue_count: library.cue_count(index),
-                ..Default::default()
-            };
-            if track.streaming {
-                tracks.push(failed("a streaming track has no file here".into()));
-                continue;
-            }
-            let grid = {
-                let library = Arc::clone(&library);
-                tokio::task::spawn_blocking(move || library.beat_grid(index))
-                    .await
-                    .map_err(|error| Status::internal(error.to_string()))?
-                    .map_err(|error| Status::internal(error.to_string()))?
-            };
-            let Some(grid) = grid else {
-                tracks.push(failed("the track has no beatgrid: analyse it first".into()));
-                continue;
-            };
-            let found = audio
-                .analyze_structure(api::AudioAnalyzeStructureRequest {
-                    path: track.path.display().to_string(),
-                    fallback_path: track
-                        .origin_key
-                        .as_ref()
-                        .and_then(|key| origins.get(key))
-                        .cloned()
-                        .unwrap_or_default(),
-                    markers: grid
-                        .iter()
-                        .map(|marker| api::StructureMarker {
-                            seconds: marker.position_seconds,
-                            beat_number: marker.beat_number,
-                        })
-                        .collect(),
-                })
-                .await;
-            let found = match found {
-                Ok(found) => found.into_inner(),
-                Err(status) => {
-                    tracks.push(failed(status.message().to_owned()));
-                    continue;
-                }
-            };
-            let wanted: Vec<Cue> = found
-                .cues
-                .iter()
-                .map(|cue| Cue {
-                    slot: cue.pad as usize - 1,
-                    label: cue.label.clone(),
-                    position_seconds: cue.position_seconds,
-                    color: cue.color,
-                })
-                .collect();
-            let library = Arc::clone(&library);
-            let overwrite = request.overwrite;
-            let (written, count) = tokio::task::spawn_blocking(move || {
-                let mut cues = library.cues(index).map_err(EditError::Database)?;
-                let mut written = 0;
-                for cue in &wanted {
-                    let taken = cues.iter().position(|have| have.slot == cue.slot);
-                    match taken {
-                        Some(at) if overwrite => {
-                            cues[at] = cue.clone();
-                            written += 1;
-                        }
-                        Some(_) => {}
-                        None => {
-                            cues.push(cue.clone());
-                            written += 1;
-                        }
-                    }
-                }
-                if written > 0 {
-                    cues.sort_by_key(|cue| cue.slot);
-                    library.set_cues(index, &cues)?;
-                }
-                Ok::<_, EditError>((written, library.cue_count(index)))
-            })
-            .await
-            .map_err(|error| Status::internal(error.to_string()))?
-            .map_err(edit_status)?;
-            tracks.push(api::DetectedCues {
-                track_id: id,
-                error: None,
-                found: found
-                    .cues
-                    .iter()
-                    .map(|cue| api::Cue {
-                        slot: cue.pad - 1,
-                        label: cue.label.clone(),
-                        position_seconds: cue.position_seconds,
-                        color_argb: cue.color,
-                    })
-                    .collect(),
-                written,
-                cue_count: count,
-            });
-        }
+        check_track_ids(&library, &request.track_ids)?;
+        let audio = self.audio()?;
+        let origins = Arc::new(origins_of(&library).await?);
+        let overwrite = request.overwrite;
+        let tracks = in_parallel(&request.track_ids, move |id| {
+            detect_cues_of(
+                Arc::clone(&library),
+                audio.clone(),
+                Arc::clone(&origins),
+                id,
+                overwrite,
+            )
+        })
+        .await?;
         Ok(Response::new(api::DetectCuesResponse { tracks }))
     }
 
@@ -630,90 +524,27 @@ impl LibraryService for Service {
     ) -> Result<Response<api::DetectTrackTagsResponse>, Status> {
         let library = self.engine_library()?;
         let request = request.into_inner();
-        if let Some(&id) = request
-            .track_ids
-            .iter()
-            .find(|&&id| id as usize >= library.tracks.len())
-        {
-            return Err(Status::not_found(format!("unknown track id {id}")));
-        }
-        let mut audio = self.audio()?;
-        // Where the files were saved from, for tracks whose file is not where the library
-        // says. (Read from the database: not on the async threads.)
-        let origins = {
+        check_track_ids(&library, &request.track_ids)?;
+        let audio = self.audio()?;
+        let origins = Arc::new(origins_of(&library).await?);
+        let overwrite = request.overwrite;
+        let found = {
             let library = Arc::clone(&library);
-            tokio::task::spawn_blocking(move || library.origins())
-                .await
-                .map_err(|error| Status::internal(error.to_string()))?
-        };
-
-        let mut detected = Vec::with_capacity(request.track_ids.len());
-        let mut changed = 0;
-        for &id in &request.track_ids {
-            let index = id as usize;
-            let track = &library.tracks[index];
-            let failed = |error: String| api::DetectedTrack {
-                track_id: id,
-                error: Some(error),
-                ..Default::default()
-            };
-            if track.streaming {
-                detected.push(failed("a streaming track has no file here".into()));
-                continue;
-            }
-            let found = audio
-                .analyze_character(api::AudioAnalyzeCharacterRequest {
-                    path: track.path.display().to_string(),
-                    fallback_path: track
-                        .origin_key
-                        .as_ref()
-                        .and_then(|key| origins.get(key))
-                        .cloned()
-                        .unwrap_or_default(),
-                    bpm: library.analysed_bpm(index).or(track.bpm),
-                })
-                .await;
-            let found = match found {
-                Ok(found) => found.into_inner(),
-                // No models or no ONNX Runtime: no other track will do better.
-                Err(status) if status.code() == tonic::Code::FailedPrecondition => {
-                    return Err(status);
-                }
-                Err(status) => {
-                    detected.push(failed(status.message().to_owned()));
-                    continue;
-                }
-            };
-            let library = Arc::clone(&library);
-            let overwrite = request.overwrite;
-            let energy = found.energy.clamp(1, 10) as u8;
-            let vocal = found.vocal;
-            let written = tokio::task::spawn_blocking(move || {
-                let tags = track_tags::read(&library.comment(index)).tags;
-                let edit = TagEdit {
-                    energy: (overwrite || tags.energy.is_none()).then_some(Some(energy)),
-                    position: None,
-                    vocal: (overwrite || tags.vocal.is_none()).then_some(Some(vocal)),
-                };
-                library.set_track_tags(&[index], &edit)
+            in_parallel(&request.track_ids, move |id| {
+                detect_tags_of(
+                    Arc::clone(&library),
+                    audio.clone(),
+                    Arc::clone(&origins),
+                    id,
+                    overwrite,
+                )
             })
-            .await
-            .map_err(|error| Status::internal(error.to_string()))?
-            .map_err(edit_status)?;
-            changed += written;
-            detected.push(api::DetectedTrack {
-                track_id: id,
-                error: None,
-                energy: found.energy,
-                vocal: found.vocal,
-                voice: found.voice,
-                score: found.score,
-                written: written > 0,
-            });
-        }
+            .await?
+        };
+        let changed: usize = found.iter().map(|(_, written)| written).sum();
         Ok(Response::new(api::DetectTrackTagsResponse {
             changed: changed as u32,
-            detected,
+            detected: found.into_iter().map(|(detected, _)| detected).collect(),
             tracks: request
                 .track_ids
                 .iter()
@@ -1891,6 +1722,253 @@ fn track_message(
         tags_broken: tags.tags_broken,
         comment: tags.comment,
     }
+}
+
+/// How many tracks `DetectTrackTags` and `DetectCues` analyse at the same time. Each takes
+/// about a gigabyte while it runs; the writes to the working copy still go one after another.
+const PARALLEL_ANALYSES: usize = 4;
+
+/// The saved origins of a library's tracks, by Engine's identity of the track.
+type Origins = std::collections::HashMap<crate::origins::TrackKey, String>;
+
+/// NOT_FOUND for the first of `ids` that is not a track of `library`.
+fn check_track_ids(library: &Library, ids: &[u32]) -> Result<(), Status> {
+    match ids.iter().find(|&&id| id as usize >= library.tracks.len()) {
+        Some(id) => Err(Status::not_found(format!("unknown track id {id}"))),
+        None => Ok(()),
+    }
+}
+
+/// Where the tracks' files were saved from, for tracks whose file is not where the library
+/// says. (Read from the database: not on the async threads.)
+async fn origins_of(library: &Arc<Library>) -> Result<Origins, Status> {
+    let library = Arc::clone(library);
+    tokio::task::spawn_blocking(move || library.origins())
+        .await
+        .map_err(|error| Status::internal(error.to_string()))
+}
+
+/// The answers of `work` for each of `ids`, `PARALLEL_ANALYSES` at a time, in the order of
+/// `ids`. The first error stops the others.
+async fn in_parallel<T, F, Fut>(ids: &[u32], work: F) -> Result<Vec<T>, Status>
+where
+    T: Send + 'static,
+    F: Fn(u32) -> Fut,
+    Fut: std::future::Future<Output = Result<T, Status>> + Send + 'static,
+{
+    let permits = Arc::new(tokio::sync::Semaphore::new(PARALLEL_ANALYSES));
+    let mut tasks = tokio::task::JoinSet::new();
+    for (at, &id) in ids.iter().enumerate() {
+        let permits = Arc::clone(&permits);
+        let job = work(id);
+        tasks.spawn(async move {
+            let _permit = permits
+                .acquire_owned()
+                .await
+                .expect("the semaphore stays open");
+            (at, job.await)
+        });
+    }
+    let mut answers: Vec<Option<T>> = (0..ids.len()).map(|_| None).collect();
+    while let Some(done) = tasks.join_next().await {
+        let (at, answer) = done.map_err(|error| Status::internal(error.to_string()))?;
+        match answer {
+            Ok(value) => answers[at] = Some(value),
+            Err(status) => {
+                tasks.abort_all();
+                return Err(status);
+            }
+        }
+    }
+    Ok(answers
+        .into_iter()
+        .map(|answer| answer.expect("every task answered"))
+        .collect())
+}
+
+/// The file of the track at `index` and its saved origin, as the audio process takes them.
+fn file_of(library: &Library, origins: &Origins, index: usize) -> (String, String) {
+    let track = &library.tracks[index];
+    (
+        track.path.display().to_string(),
+        track
+            .origin_key
+            .as_ref()
+            .and_then(|key| origins.get(key))
+            .cloned()
+            .unwrap_or_default(),
+    )
+}
+
+/// Finds the energy and vocals of one track and writes what is to be written; and how many
+/// comments changed (0 or 1). A track that can't be analysed is an answer with its error;
+/// missing models or ONNX Runtime are an error, which no other track would do better with.
+async fn detect_tags_of(
+    library: Arc<Library>,
+    mut audio: crate::audio_client::Client,
+    origins: Arc<Origins>,
+    id: u32,
+    overwrite: bool,
+) -> Result<(api::DetectedTrack, usize), Status> {
+    let index = id as usize;
+    let failed = |error: String| {
+        (
+            api::DetectedTrack {
+                track_id: id,
+                error: Some(error),
+                ..Default::default()
+            },
+            0,
+        )
+    };
+    if library.tracks[index].streaming {
+        return Ok(failed("a streaming track has no file here".into()));
+    }
+    let (path, fallback_path) = file_of(&library, &origins, index);
+    let found = audio
+        .analyze_character(api::AudioAnalyzeCharacterRequest {
+            path,
+            fallback_path,
+            bpm: library.analysed_bpm(index).or(library.tracks[index].bpm),
+        })
+        .await;
+    let found = match found {
+        Ok(found) => found.into_inner(),
+        Err(status) if status.code() == tonic::Code::FailedPrecondition => return Err(status),
+        Err(status) => return Ok(failed(status.message().to_owned())),
+    };
+    let energy = found.energy.clamp(1, 10) as u8;
+    let vocal = found.vocal;
+    let written = {
+        let library = Arc::clone(&library);
+        tokio::task::spawn_blocking(move || {
+            let tags = track_tags::read(&library.comment(index)).tags;
+            let edit = TagEdit {
+                energy: (overwrite || tags.energy.is_none()).then_some(Some(energy)),
+                position: None,
+                vocal: (overwrite || tags.vocal.is_none()).then_some(Some(vocal)),
+            };
+            library.set_track_tags(&[index], &edit)
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?
+        .map_err(edit_status)?
+    };
+    Ok((
+        api::DetectedTrack {
+            track_id: id,
+            error: None,
+            energy: found.energy,
+            vocal: found.vocal,
+            voice: found.voice,
+            score: found.score,
+            written: written > 0,
+        },
+        written,
+    ))
+}
+
+/// Finds the hot cues of one track and writes them to its pads (only empty ones unless
+/// `overwrite`). A track that can't be analysed is an answer with its error.
+async fn detect_cues_of(
+    library: Arc<Library>,
+    mut audio: crate::audio_client::Client,
+    origins: Arc<Origins>,
+    id: u32,
+    overwrite: bool,
+) -> Result<api::DetectedCues, Status> {
+    let index = id as usize;
+    let failed = |error: String| api::DetectedCues {
+        track_id: id,
+        error: Some(error),
+        cue_count: library.cue_count(index),
+        ..Default::default()
+    };
+    if library.tracks[index].streaming {
+        return Ok(failed("a streaming track has no file here".into()));
+    }
+    let grid = {
+        let library = Arc::clone(&library);
+        tokio::task::spawn_blocking(move || library.beat_grid(index))
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?
+            .map_err(|error| Status::internal(error.to_string()))?
+    };
+    let Some(grid) = grid else {
+        return Ok(failed("the track has no beatgrid: analyse it first".into()));
+    };
+    let (path, fallback_path) = file_of(&library, &origins, index);
+    let found = audio
+        .analyze_structure(api::AudioAnalyzeStructureRequest {
+            path,
+            fallback_path,
+            markers: grid
+                .iter()
+                .map(|marker| api::StructureMarker {
+                    seconds: marker.position_seconds,
+                    beat_number: marker.beat_number,
+                })
+                .collect(),
+        })
+        .await;
+    let found = match found {
+        Ok(found) => found.into_inner(),
+        Err(status) => return Ok(failed(status.message().to_owned())),
+    };
+    let wanted: Vec<Cue> = found
+        .cues
+        .iter()
+        .map(|cue| Cue {
+            slot: cue.pad as usize - 1,
+            label: cue.label.clone(),
+            position_seconds: cue.position_seconds,
+            color: cue.color,
+        })
+        .collect();
+    let (written, count) = {
+        let library = Arc::clone(&library);
+        tokio::task::spawn_blocking(move || {
+            let mut cues = library.cues(index).map_err(EditError::Database)?;
+            let mut written = 0;
+            for cue in &wanted {
+                match cues.iter().position(|have| have.slot == cue.slot) {
+                    Some(at) if overwrite => {
+                        cues[at] = cue.clone();
+                        written += 1;
+                    }
+                    Some(_) => {}
+                    None => {
+                        cues.push(cue.clone());
+                        written += 1;
+                    }
+                }
+            }
+            if written > 0 {
+                cues.sort_by_key(|cue| cue.slot);
+                library.set_cues(index, &cues)?;
+            }
+            Ok::<_, EditError>((written, library.cue_count(index)))
+        })
+        .await
+        .map_err(|error| Status::internal(error.to_string()))?
+        .map_err(edit_status)?
+    };
+    Ok(api::DetectedCues {
+        track_id: id,
+        error: None,
+        found: found
+            .cues
+            .iter()
+            .map(|cue| api::Cue {
+                slot: cue.pad - 1,
+                label: cue.label.clone(),
+                position_seconds: cue.position_seconds,
+                color_argb: cue.color,
+            })
+            .collect(),
+        written,
+        cue_count: count,
+    })
 }
 
 /// The comment of a track and Open Engine Lib's fields read from it.

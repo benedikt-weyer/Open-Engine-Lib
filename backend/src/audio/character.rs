@@ -407,9 +407,10 @@ fn patch_starts(count: usize, (size, hop): (usize, usize)) -> Vec<usize> {
 /// A model of the models folder, on the CPU, giving its memory back after each run.
 fn session(model: &Path) -> Result<Session, String> {
     let runtime = crate::separate::runtime()?;
+    // (Several tracks are analysed at the same time: four threads each.)
     let threads = std::thread::available_parallelism()
         .map_or(4, usize::from)
-        .min(8);
+        .min(4);
     Session::builder(runtime)
         .map_err(|error| error.to_string())?
         .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
