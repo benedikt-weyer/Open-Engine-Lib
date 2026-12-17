@@ -32,7 +32,7 @@ The icon is `packaging/open-engine-lib.svg` (desktop entry, Nix package, AppImag
 
 Newly added files must be `git add`ed (at least `-N`) before Nix flake commands can see them, because flakes only read tracked files.
 
-The root `Cargo.toml` builds dependencies with `opt-level = 2` in debug builds (`[profile.dev.package."*"]`): the audio decoders are too slow unoptimised for waveform analysis to be usable.
+The root `Cargo.toml` builds dependencies with `opt-level = 2` in debug builds (`[profile.dev.package."*"]`): the audio decoders are too slow unoptimised for waveform analysis to be usable. In release builds the UI crate is built with `opt-level = 2` (`[profile.release.package.open-engine-lib]`): at 3, one codegen unit of its iced widget code took LLVM over an hour alone; at 2 the workspace crates build in about 15 minutes. The Nix package builds with crane (`nix/package.nix`), so the dependencies are a store path of their own that is reused until `Cargo.toml` or `Cargo.lock` change.
 
 ## Configuration
 

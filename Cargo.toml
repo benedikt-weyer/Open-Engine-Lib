@@ -20,6 +20,12 @@ rten-gemm = { path = "vendor/rten-gemm" }
 [profile.dev.package."*"]
 opt-level = 2
 
+# The UI crate at opt-level 3 has one codegen unit (the iced widget code) that LLVM optimises
+# alone for over an hour in a release build; at 2 it is far quicker and the UI does not
+# notice. The backend, the audio process and the dependencies stay at 3.
+[profile.release.package.open-engine-lib]
+opt-level = 2
+
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
