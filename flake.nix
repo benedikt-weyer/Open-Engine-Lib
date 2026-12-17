@@ -3,24 +3,32 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    # Builds the Rust dependencies once into a store path of their own (see nix/package.nix).
+    crane.url = "github:ipetkov/crane";
   };
 
-  outputs = { self, nixpkgs }:
+  outputs = { self, nixpkgs, crane }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
       packages = forAllSystems (pkgs: rec {
-        open-engine-lib = pkgs.callPackage ./nix/package.nix { };
+        open-engine-lib = pkgs.callPackage ./nix/package.nix { craneLib = crane.mkLib pkgs; };
         default = open-engine-lib;
       } // pkgs.lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
         # Makes stems on an NVIDIA GPU (CUDA is unfree, so this one is opt-in).
         cuda =
-          (import nixpkgs {
-            inherit (pkgs.stdenv.hostPlatform) system;
-            config.allowUnfree = true;
-          }).callPackage ./nix/package.nix { cudaSupport = true; };
+          let
+            unfree = import nixpkgs {
+              inherit (pkgs.stdenv.hostPlatform) system;
+              config.allowUnfree = true;
+            };
+          in
+          unfree.callPackage ./nix/package.nix {
+            craneLib = crane.mkLib unfree;
+            cudaSupport = true;
+          };
       });
 
       apps = forAllSystems (pkgs: rec {
@@ -33,7 +41,7 @@
 
       # Adds `pkgs.open-engine-lib` to nixpkgs.
       overlays.default = final: _prev: {
-        open-engine-lib = final.callPackage ./nix/package.nix { };
+        open-engine-lib = final.callPackage ./nix/package.nix { craneLib = crane.mkLib final; };
       };
 
       # NixOS: `programs.open-engine-lib.enable = true;`

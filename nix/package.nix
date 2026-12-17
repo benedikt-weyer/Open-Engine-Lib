@@ -1,6 +1,7 @@
 {
   lib,
-  rustPlatform,
+  # crane's library for this nixpkgs (`crane.mkLib pkgs`, see flake.nix).
+  craneLib,
   pkg-config,
   patchelf,
   wayland,
@@ -68,10 +69,6 @@ let
   ];
   # What runs the stems model: ONNX Runtime, on the CPU or with CUDA.
   ort = if cudaSupport then callPackage ./onnxruntime-gpu.nix { } else onnxruntime;
-in
-rustPlatform.buildRustPackage {
-  pname = "open-engine-lib";
-  version = (fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
 
   src = lib.fileset.toSource {
     root = ../.;
@@ -88,47 +85,76 @@ rustPlatform.buildRustPackage {
     ];
   };
 
-  cargoLock.lockFile = ../Cargo.lock;
+  # What the dependencies and the package are both built with, so that the dependencies
+  # (built once by `buildDepsOnly` into a store path of their own) are reused as long as
+  # `Cargo.lock` and these stay the same: a change to our own code only compiles our crates.
+  commonArgs = {
+    pname = "open-engine-lib";
+    version = (fromTOML (builtins.readFile ../Cargo.toml)).workspace.package.version;
+    inherit src;
+    strictDeps = true;
 
-  # The audio process plays Engine's stems with ffmpeg (no Rust decoder takes their 8-channel
-  # AAC), and is built to run this one.
-  env.OPEN_ENGINE_LIB_FFMPEG = "${ffmpeg-headless}/bin/ffmpeg";
-  # Stems are written with ffmpeg 4.4, which Engine writes them with: its AAC encoder lays the
-  # eight channels out as Engine's files do.
-  env.OPEN_ENGINE_LIB_FFMPEG4 = "${ffmpeg_4-headless}/bin/ffmpeg";
-  # ONNX Runtime is loaded when stems are made, from here.
-  env.OPEN_ENGINE_LIB_ONNXRUNTIME = "${ort}/lib/libonnxruntime.so";
+    # The audio process plays Engine's stems with ffmpeg (no Rust decoder takes their 8-channel
+    # AAC), and is built to run this one.
+    env.OPEN_ENGINE_LIB_FFMPEG = "${ffmpeg-headless}/bin/ffmpeg";
+    # Stems are written with ffmpeg 4.4, which Engine writes them with: its AAC encoder lays the
+    # eight channels out as Engine's files do.
+    env.OPEN_ENGINE_LIB_FFMPEG4 = "${ffmpeg_4-headless}/bin/ffmpeg";
+    # ONNX Runtime is loaded when stems are made, from here.
+    env.OPEN_ENGINE_LIB_ONNXRUNTIME = "${ort}/lib/libonnxruntime.so";
 
-  nativeBuildInputs = [
-    pkg-config
-    patchelf
-  ];
-  # libKeyFinder finds the key of a track (the audio process links it, with FFTW). The library
-  # process links the system SQLite.
-  buildInputs = runtimeLibs ++ [
-    libkeyfinder
-    sqlite
-  ];
-
-  postInstall = ''
-    ${lib.concatMapStringsSep "\n" (model: ''
-      install -Dm644 ${model.src} $out/share/open-engine-lib/models/${model.name}
-    '') models}
-    install -Dm644 packaging/open-engine-lib.desktop \
-      $out/share/applications/open-engine-lib.desktop
-    install -Dm644 packaging/open-engine-lib.svg \
-      $out/share/icons/hicolor/scalable/apps/open-engine-lib.svg
-  '';
-
-  postFixup = ''
-    patchelf --add-rpath ${lib.makeLibraryPath uiLibs} $out/bin/open-engine-lib
-    patchelf --add-rpath ${lib.makeLibraryPath [ alsa-lib ]} $out/bin/open-engine-audio
-  '';
-
-  meta = {
-    description = "Manage your Engine DJ library with open source software on Linux";
-    license = lib.licenses.agpl3Only;
-    mainProgram = "open-engine-lib";
-    platforms = lib.platforms.linux;
+    nativeBuildInputs = [
+      pkg-config
+      patchelf
+    ];
+    # libKeyFinder finds the key of a track (the audio process links it, with FFTW). The
+    # library process links the system SQLite.
+    buildInputs = runtimeLibs ++ [
+      libkeyfinder
+      sqlite
+    ];
   };
-}
+
+  cargoArtifacts = craneLib.buildDepsOnly (
+    commonArgs
+    // {
+      # crane builds the dependencies from a copy of the source whose own crates are empty;
+      # `vendor/rten-gemm` is a dependency (patched, see Cargo.toml), so it keeps its code.
+      dummySrc = craneLib.mkDummySrc {
+        inherit src;
+        extraDummyScript = ''
+          rm -rf $out/vendor
+          cp -r --no-preserve=mode ${src}/vendor $out/vendor
+        '';
+      };
+    }
+  );
+in
+craneLib.buildPackage (
+  commonArgs
+  // {
+    inherit cargoArtifacts;
+
+    postInstall = ''
+      ${lib.concatMapStringsSep "\n" (model: ''
+        install -Dm644 ${model.src} $out/share/open-engine-lib/models/${model.name}
+      '') models}
+      install -Dm644 packaging/open-engine-lib.desktop \
+        $out/share/applications/open-engine-lib.desktop
+      install -Dm644 packaging/open-engine-lib.svg \
+        $out/share/icons/hicolor/scalable/apps/open-engine-lib.svg
+    '';
+
+    postFixup = ''
+      patchelf --add-rpath ${lib.makeLibraryPath uiLibs} $out/bin/open-engine-lib
+      patchelf --add-rpath ${lib.makeLibraryPath [ alsa-lib ]} $out/bin/open-engine-audio
+    '';
+
+    meta = {
+      description = "Manage your Engine DJ library with open source software on Linux";
+      license = lib.licenses.agpl3Only;
+      mainProgram = "open-engine-lib";
+      platforms = lib.platforms.linux;
+    };
+  }
+)
