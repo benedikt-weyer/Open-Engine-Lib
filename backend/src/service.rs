@@ -845,6 +845,7 @@ impl LibraryService for Service {
                     },
                     request.reverse,
                     request.create_if_missing,
+                    request.sync_soundswitch,
                 ),
             )
         })
@@ -884,6 +885,7 @@ impl LibraryService for Service {
                     },
                     request.reverse,
                     request.create_if_missing,
+                    request.sync_soundswitch,
                 ),
                 &progress,
             )
@@ -892,8 +894,10 @@ impl LibraryService for Service {
         .map_err(|error| Status::internal(error.to_string()))?
         .map_err(mirror_status)?;
         // The other way round the working copy was changed, and the library that is open
-        // still reads the one that was replaced.
-        if reverse && !done.backup_path.is_empty() {
+        // still reads the one that was replaced (and its SoundSwitch lighting as it was).
+        let soundswitch_changed =
+            done.soundswitch_files_copied + done.soundswitch_files_removed > 0;
+        if reverse && (!done.backup_path.is_empty() || soundswitch_changed) {
             self.reopen(dir).await?;
         }
         Ok(Response::new(done))
@@ -1603,6 +1607,7 @@ fn mirror_options(
     tracks: crate::track_sync::Options,
     reverse: bool,
     create: bool,
+    soundswitch: bool,
 ) -> mirror::Options {
     mirror::Options {
         remove_missing,
@@ -1610,6 +1615,7 @@ fn mirror_options(
         reverse,
         create,
         tracks,
+        soundswitch,
     }
 }
 

@@ -127,14 +127,14 @@ Open Engine Lib shows a **Lighting** column in the track list (`backend/src/soun
 - From each track map it takes the paths with their GUID 2, and keeps those whose `.ssfile` exists.
 - A track has *lighting rendered* if any project has a `.ssa` for it, *analysed only* if there is an `.ssfile` but never an `.ssa`, and otherwise it is not in SoundSwitch. The tooltip names the projects with lighting.
 - Tracks are matched by the path of the audio file relative to the drive: the drive letter is dropped, `\` is read as `/`, `.` and `..` are worked out (so `D:\Engine Library\..\Music\a.flac` and `F:\Music\a.flac` are the same file), and case is ignored, as Windows paths are.
-- Nothing is ever written to the SoundSwitch folder.
+- Reading never writes to the SoundSwitch folder. The one thing that does is "Sync to…" with **Copy the SoundSwitch lighting projects** (`backend/src/soundswitch_sync.rs`), which copies whole files and never changes what is in one: each project folder on the changing drive becomes an exact copy of the master's, and what it replaces or deletes is kept in `before-soundswitch-sync` in the open library's cache folder first.
 
 On the drive this was developed on, 283 of 3,123 local tracks matched as rendered (all from the laptop project), 229 as analysed only, and 2,611 were not in SoundSwitch. Of the 314 `.ssa` named in the laptop project's track map, 283 matched a track of the Engine library. The others, and the 60 `.ssa` that its track map does not name at all, matched nothing; why was not looked into.
 
 ## Gotchas for an implementation
 
 - **Do not trust the meaning of `.ssa` more than this document does.** It is an inference.
-- **Do not write to a project.** The format is undocumented, SoundSwitch may have it open, and a project can be marked read-only.
+- **Do not write into a project.** The format is undocumented, SoundSwitch may have it open, and a project can be marked read-only. Copying a project's files as they are, as the sync does, is the only change made; close SoundSwitch on the other side before syncing it.
 - **Read GUIDs with Windows byte order.** Read as plain big-endian bytes they name no file.
 - **Check a GUID against the files** (see the track map section), or the next track's first GUID can be taken for this one's.
 - **Paths are Windows paths.** Drive letters mean nothing, a path can pass through `Engine Library\..`, and case can differ from the file system's. The same track can appear several times in one map with different spellings.

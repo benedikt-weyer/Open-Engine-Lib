@@ -384,6 +384,10 @@ libsync_analysis_reverse: "Die Analyse (Beatgrid, Tempo, Tonart, Wellenform) der
 libsync_locations: Die Orte (Pfade) mit denen der geöffneten Bibliothek überschreiben
 libsync_all: "Alles synchronisieren (mit Bereinigung)"
 libsync_stems: "Die Stems der Titel kopieren, die beide Bibliotheken haben, und der kopierten (die .stems-Dateien sind groß)"
+libsync_soundswitch: "Die SoundSwitch-Lichtprojekte auf das Laufwerk der anderen Bibliothek kopieren (jedes wird eine genaue Kopie des der geöffneten)"
+libsync_soundswitch_reverse: "Die SoundSwitch-Lichtprojekte auf das Laufwerk der geöffneten Bibliothek kopieren (jedes wird eine genaue Kopie des der anderen; sofort geschrieben)"
+libsync_soundswitch_summary: "SoundSwitch: {copy} Dateien zu kopieren ({size}), {remove} zu löschen, in {names}"
+libsync_soundswitch_done: "SoundSwitch: {copied} Dateien kopiert, {removed} gelöscht. Was ersetzt wurde, liegt in {backup}"
 libsync_copy: "Die Titel in einen Ordner Engine-Tracks (Interpret/Album) neben der Bibliothek kopieren und fehlende hinzufügen"
 libsync_tracks_summary: "Titel: {added} hinzuzufügen, {changed} zu ändern"
 libsync_streaming_removed: "Zu entfernende Streaming-Titel: {count}"

@@ -30,6 +30,7 @@ mod service;
 mod slot;
 mod smartlist;
 mod soundswitch;
+mod soundswitch_sync;
 mod sync;
 mod tag_cache;
 mod track_analysis;

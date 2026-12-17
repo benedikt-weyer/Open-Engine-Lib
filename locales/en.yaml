@@ -384,6 +384,10 @@ libsync_analysis_reverse: "Copy the analysis (beatgrid, tempo, key, waveform) of
 libsync_locations: Overwrite the locations (paths) with those of the open library
 libsync_all: "Sync all (with prune)"
 libsync_stems: "Copy the stems of the tracks both libraries have and of the copied ones (the .stems files are big)"
+libsync_soundswitch: "Copy the SoundSwitch lighting projects to the other library's drive (each becomes an exact copy of the open library's)"
+libsync_soundswitch_reverse: "Copy the SoundSwitch lighting projects to the open library's drive (each becomes an exact copy of the other library's; written at once)"
+libsync_soundswitch_summary: "SoundSwitch: {copy} files to copy ({size}), {remove} to delete, in {names}"
+libsync_soundswitch_done: "SoundSwitch: {copied} files copied, {removed} deleted. What was replaced is kept in {backup}"
 libsync_copy: "Copy the tracks into an Engine-Tracks folder (Artist/Album) beside the library, and add the ones it lacks"
 libsync_tracks_summary: "Tracks: {added} to add, {changed} to change"
 libsync_streaming_removed: "Streaming songs to remove: {count}"

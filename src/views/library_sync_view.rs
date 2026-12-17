@@ -46,6 +46,9 @@ pub struct Options {
     pub copy_tracks: bool,
     /// The copied tracks' `.stems` files are copied too (they are big).
     pub copy_stems: bool,
+    /// The master's SoundSwitch projects are copied to the other drive (each becomes an
+    /// exact copy).
+    pub soundswitch: bool,
     /// The analysis (beatgrid, tempo, key, waveform) of the open library's tracks replaces
     /// the other library's where it differs.
     pub analysis: bool,
@@ -68,6 +71,7 @@ impl Default for Options {
             locations: false,
             copy_tracks: true,
             copy_stems: true,
+            soundswitch: true,
             analysis: true,
             reverse: false,
         }
@@ -85,6 +89,7 @@ pub enum Setting {
     Locations,
     CopyTracks,
     CopyStems,
+    SoundSwitch,
     Analysis,
     Reverse,
     /// The "Sync all (with prune)" button: everything on, the direction as it is.
@@ -116,6 +121,7 @@ impl Options {
             Setting::Locations => self.locations = on,
             Setting::CopyTracks => self.copy_tracks = on,
             Setting::CopyStems => self.copy_stems = on,
+            Setting::SoundSwitch => self.soundswitch = on,
             Setting::Analysis => self.analysis = on,
             Setting::Reverse => self.reverse = on,
             Setting::All => {
@@ -138,6 +144,8 @@ pub fn has_changes(diff: &GetLibrarySyncDiffResponse) -> bool {
         || diff.tracks_changed > 0
         || diff.tracks_removed > 0
         || diff.files_to_copy > 0
+        || diff.soundswitch_files_to_copy > 0
+        || diff.soundswitch_files_to_remove > 0
 }
 
 /// Where the window is in its work.
@@ -266,7 +274,10 @@ pub fn modal<'a>(
                         ("files", &done.files_copied),
                     ],
                 )
-            } else if done.backup_path.is_empty() && done.files_copied == 0 {
+            } else if done.backup_path.is_empty()
+                && done.files_copied == 0
+                && done.soundswitch_files_copied + done.soundswitch_files_removed == 0
+            {
                 strings.libsync_none_written.clone()
             } else {
                 fill(
@@ -284,16 +295,27 @@ pub fn modal<'a>(
                     ],
                 )
             };
-            column![
+            let mut done_column = column![
                 secondary(fill(
                     &strings.libsync_target,
                     &[("path", &done.target_path)]
                 )),
                 text(message),
-                row![Space::new().width(Fill), close()],
-            ]
-            .spacing(12)
-            .into()
+            ];
+            if done.soundswitch_files_copied + done.soundswitch_files_removed > 0 {
+                done_column = done_column.push(text(fill(
+                    &strings.libsync_soundswitch_done,
+                    &[
+                        ("copied", &done.soundswitch_files_copied),
+                        ("removed", &done.soundswitch_files_removed),
+                        ("backup", &done.soundswitch_backup_path),
+                    ],
+                )));
+            }
+            done_column
+                .push(row![Space::new().width(Fill), close()])
+                .spacing(12)
+                .into()
         }
     };
 
@@ -488,6 +510,15 @@ fn ready<'a>(
             Setting::CopyStems,
             true
         ),
+        tick(
+            words(
+                &strings.libsync_soundswitch,
+                &strings.libsync_soundswitch_reverse
+            ),
+            options.soundswitch,
+            Setting::SoundSwitch,
+            true
+        ),
     ]
     .spacing(6);
 
@@ -528,6 +559,17 @@ fn ready<'a>(
                 &[
                     ("count", &diff.files_to_copy),
                     ("size", &format_size(diff.bytes_to_copy)),
+                ],
+            )));
+        }
+        if diff.soundswitch_files_to_copy + diff.soundswitch_files_to_remove > 0 {
+            summary = summary.push(text(fill(
+                &strings.libsync_soundswitch_summary,
+                &[
+                    ("copy", &diff.soundswitch_files_to_copy),
+                    ("size", &format_size(diff.soundswitch_bytes_to_copy)),
+                    ("remove", &diff.soundswitch_files_to_remove),
+                    ("names", &diff.soundswitch_changed.join(", ")),
                 ],
             )));
         }

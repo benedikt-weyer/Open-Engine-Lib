@@ -56,7 +56,7 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `get_unsaved_changes` | What `save_changes` would write, and whether the library is reachable, in use or changed by someone else | `GetLibraryStatus`, `GetSyncDiff` |
 | `save_changes` | Write the working copy to the library (backed up first) | `SyncToSource` |
 | `discard_changes` | Replace the working copy by the library | `PullFromSource` |
-| `sync_to_library` | Make another library (a USB stick's) like the open one, as "Sync to…" does: playlists, and stars, genres, analysis, paths, files and stems as asked; a preview unless `apply`, and `reverse` for the other way | `GetLibrarySyncDiff`, `SyncToLibrary` |
+| `sync_to_library` | Make another library (a USB stick's) like the open one, as "Sync to…" does: playlists, and stars, genres, analysis, paths, files, stems and SoundSwitch projects as asked; a preview unless `apply`, and `reverse` for the other way | `GetLibrarySyncDiff`, `SyncToLibrary` |
 | `play_tracks`, `toggle_pause`, `stop_playback`, `playback_status` | Play on this computer | `Play`, `TogglePause`, `Stop`, `GetStatus` |
 
 `save_changes`, `discard_changes`, `sync_to_library` and `delete_playlist` are marked destructive (`destructiveHint`), so clients ask before they run them. The server's instructions also tell the model to save only when the user asks. The read-only tools are marked `readOnlyHint`.

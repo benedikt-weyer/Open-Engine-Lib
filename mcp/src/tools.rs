@@ -855,6 +855,7 @@ impl Session {
             flag("locations")?,
         );
         let track_tags = flag("track_tags")?;
+        let soundswitch = flag("soundswitch")?;
         let (copy_tracks, copy_stems, analysis, reverse, create) = (
             flag("copy_tracks")?,
             flag("copy_stems")?,
@@ -877,6 +878,7 @@ impl Session {
                     copy_stems,
                     sync_analysis: analysis,
                     skip_playlists: !playlists,
+                    sync_soundswitch: soundswitch,
                 })
                 .await?
                 .into_inner();
@@ -908,6 +910,10 @@ impl Session {
                 "files_to_copy": diff.files_to_copy,
                 "bytes_to_copy": diff.bytes_to_copy,
                 "origins_changed": diff.origins_changed,
+                "soundswitch_files_to_copy": diff.soundswitch_files_to_copy,
+                "soundswitch_bytes_to_copy": diff.soundswitch_bytes_to_copy,
+                "soundswitch_files_to_remove": diff.soundswitch_files_to_remove,
+                "soundswitch_changed": diff.soundswitch_changed,
                 "note": "nothing was changed: call again with apply to do it",
             }));
         }
@@ -925,6 +931,7 @@ impl Session {
                 copy_stems,
                 sync_analysis: analysis,
                 skip_playlists: !playlists,
+                sync_soundswitch: soundswitch,
             })
             .await?
             .into_inner();
@@ -938,9 +945,13 @@ impl Session {
             "tracks_missing": done.tracks_missing,
             "files_copied": done.files_copied,
             "origins_changed": done.origins_changed,
-            "backup_of_the_replaced_database": (!done.backup_path.is_empty()).then_some(done.backup_path),
+            "backup_of_the_replaced_database": (!done.backup_path.is_empty()).then_some(done.backup_path.clone()),
+            "soundswitch_files_copied": done.soundswitch_files_copied,
+            "soundswitch_files_removed": done.soundswitch_files_removed,
+            "backup_of_the_replaced_soundswitch_files": (!done.soundswitch_backup_path.is_empty()).then_some(done.soundswitch_backup_path),
         });
-        if reverse {
+        // (SoundSwitch is written to the drive at once, not to the working copy.)
+        if reverse && !done.backup_path.is_empty() {
             answer["note"] = json!(
                 "the open library's working copy changed and was read again: fetch track and playlist ids again, and save_changes writes it to the library"
             );
@@ -2070,7 +2081,7 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "sync_to_library",
             title: "Sync to another library",
-            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, energy/set position/vocal, analysis, paths), optionally copying the audio files and stems. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
+            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, energy/set position/vocal, analysis, paths), optionally copying the audio files, stems and SoundSwitch projects. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
             properties: json!({
                 "target_path": {"type": "string", "description": "The other library's `Engine Library` folder, or the drive or folder that holds it."},
                 "apply": {"type": "boolean", "description": "Do it; else only preview. Default false."},
@@ -2083,6 +2094,7 @@ pub fn definitions() -> Vec<Value> {
                 "locations": {"type": "boolean", "description": "Overwrite the track paths as written (only when both libraries are laid out the same)."},
                 "copy_tracks": {"type": "boolean", "description": "Copy the audio files to an Engine-Tracks folder beside the library that changes, and add the tracks it lacks."},
                 "copy_stems": {"type": "boolean", "description": "Copy the .stems files too (big)."},
+                "soundswitch": {"type": "boolean", "description": "Copy the master's SoundSwitch folder (lighting projects) to the changing library's drive as files: each project becomes an exact copy, with remove_missing projects only that drive has go too. With reverse the open library's drive changes at once (not the working copy). Backed up first."},
                 "reverse": {"type": "boolean", "description": "The other library is the master."},
                 "create_if_missing": {"type": "boolean", "description": "Make a new library there if there is none."},
             }),

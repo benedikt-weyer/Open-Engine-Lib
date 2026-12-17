@@ -23,6 +23,7 @@ use crate::library::{self, EditError, Library, OpenError, Playlist};
 use crate::new_library;
 use crate::origins;
 use crate::progress::{Phase, Progress};
+use crate::soundswitch_sync;
 use crate::sync::is_busy;
 use crate::track_sync;
 
@@ -34,6 +35,9 @@ const BACK_SYNC_BACKUP: &str = "before-back-sync";
 /// Where the other library's databases that a sync replaces are kept, in the open library's
 /// cache folder (the other library, which may be a player's stick, gets no backup folder).
 const LIBRARY_SYNC_BACKUP: &str = "before-library-sync";
+/// Where what a sync replaced or deleted in a `SoundSwitch` folder is kept, in the open
+/// library's cache folder.
+const SOUNDSWITCH_BACKUP: &str = "before-soundswitch-sync";
 /// Lists are cut at this many entries; the counts are complete.
 const MAX_LISTED: usize = 200;
 
@@ -113,6 +117,9 @@ pub struct Options {
     pub reverse: bool,
     /// If there is no library at the path, make one there.
     pub create: bool,
+    /// The master's `SoundSwitch` folder is copied to the changing library's drive (see
+    /// `soundswitch_sync`); with `remove_missing` what only that drive has goes too.
+    pub soundswitch: bool,
 }
 
 /// What the work on the copy found.
@@ -371,6 +378,31 @@ fn prepare(
     })
 }
 
+/// The drives (the folders that hold the `Engine Library` folders) whose `SoundSwitch`
+/// folders a sync reads from and changes: the master's and the changing library's.
+fn soundswitch_drives(open: &Library, other: &Path, reverse: bool) -> (PathBuf, PathBuf) {
+    let drive = |dir: &Path| dir.parent().unwrap_or(dir).to_path_buf();
+    let (open, other) = (drive(&open.dir), drive(other));
+    if reverse {
+        (other, open)
+    } else {
+        (open, other)
+    }
+}
+
+/// What the SoundSwitch part of a sync would do, if it is asked for.
+fn soundswitch_plan(
+    open: &Library,
+    prepared: &Prepared,
+    options: Options,
+) -> Result<soundswitch_sync::Plan, MirrorError> {
+    if !options.soundswitch {
+        return Ok(soundswitch_sync::Plan::default());
+    }
+    let (from, to) = soundswitch_drives(open, &prepared.other, options.reverse);
+    Ok(soundswitch_sync::plan(&from, &to, options.remove_missing)?)
+}
+
 /// The work: first the tracks (stars, paths, files, tracks the other library lacks), which
 /// change what the other library has, then the playlists and origins on what it has then.
 /// With `copy_files` false no audio file is copied, which is what a diff does.
@@ -445,6 +477,7 @@ pub fn diff(
     let prepared = prepare(open, other, scratch_root, options, &progress)?;
     let master = prepared.master(open);
     let Work { outcome, tracks } = work(master, &prepared.copy, options, false, &progress)?;
+    let soundswitch = soundswitch_plan(open, &prepared, options)?;
     let dir = prepared.other.display().to_string();
 
     let mut changes = outcome.changes;
@@ -492,6 +525,10 @@ pub fn diff(
         files_missing: tracks.files_missing,
         location_conflicts: tracks.location_conflicts,
         target_is_new: prepared.new,
+        soundswitch_files_to_copy: soundswitch.copies.len() as u32,
+        soundswitch_bytes_to_copy: soundswitch.bytes(),
+        soundswitch_files_to_remove: soundswitch.removals.len() as u32,
+        soundswitch_changed: soundswitch.changed.into_iter().take(MAX_LISTED).collect(),
     };
     let base = prepared.base.clone();
     drop(prepared);
@@ -514,6 +551,14 @@ pub fn push(
     let prepared = prepare(open, other, scratch_root, options, progress)?;
     let master = prepared.master(open);
     let Work { outcome, tracks } = work(master, &prepared.copy, options, true, progress)?;
+    let soundswitch = match soundswitch_plan(open, &prepared, options) {
+        Ok(plan) => plan,
+        Err(error) => {
+            remove_files(&tracks.copied);
+            let _ = fs::remove_dir_all(&prepared.base);
+            return Err(error);
+        }
+    };
     let Prepared {
         base,
         other: other_dir,
@@ -535,6 +580,9 @@ pub fn push(
         files_copied: tracks.copied.len() as u32,
         backup_path: String::new(),
         created: new,
+        soundswitch_files_copied: 0,
+        soundswitch_files_removed: 0,
+        soundswitch_backup_path: String::new(),
     };
     // The databases that differ now: the playlists and tracks are in `m.db`, the origins
     // in their own.
@@ -585,6 +633,15 @@ pub fn push(
         }
     } else {
         let _ = fs::remove_dir_all(&base);
+    }
+    // SoundSwitch last: its files are not in a database, and a failure puts them back by
+    // itself (the databases are written by then and stay).
+    let applied =
+        soundswitch_sync::apply(&soundswitch, &open.cache.join(SOUNDSWITCH_BACKUP), progress)?;
+    response.soundswitch_files_copied = applied.copied;
+    response.soundswitch_files_removed = applied.removed;
+    if let Some(backup) = applied.backup {
+        response.soundswitch_backup_path = backup.display().to_string();
     }
     Ok(response)
 }
@@ -2364,6 +2421,87 @@ mod tests {
                 "../Engine-Tracks/Same/Same/X (2).MP3",
             ],
             "exFAT ignores case, so these are the same name"
+        );
+    }
+
+    #[test]
+    fn soundswitch_projects_go_to_the_other_drive_and_back_with_reverse() {
+        let temp = TempDir::new("soundswitch");
+        let (pc, stick) = libraries(&temp.0);
+        // The drives are the folders that hold the `Engine Library` folders.
+        let (pc_drive, stick_drive) = (pc.parent().unwrap(), stick.parent().unwrap());
+        let project = "SoundSwitch/laptop.ssproj";
+        fs::create_dir_all(pc_drive.join(project)).unwrap();
+        fs::write(pc_drive.join(project).join(".ssproj"), b"{}").unwrap();
+        fs::write(pc_drive.join(project).join("{A}.ssa"), b"lighting").unwrap();
+        fs::create_dir_all(stick_drive.join("SoundSwitch/stick.ssproj")).unwrap();
+        fs::write(stick_drive.join("SoundSwitch/stick.ssproj/.ssproj"), b"{}").unwrap();
+        let open_library = open(&pc, &temp.0.join("open"));
+        let only = |reverse: bool| Options {
+            skip_playlists: true,
+            soundswitch: true,
+            reverse,
+            ..Options::default()
+        };
+        let scratch = temp.0.join("scratch");
+
+        let found = diff(&open_library, &stick, &scratch, only(false)).unwrap();
+        assert_eq!(
+            (
+                found.soundswitch_files_to_copy,
+                found.soundswitch_files_to_remove,
+                found.soundswitch_changed.clone()
+            ),
+            (2, 0, vec!["laptop.ssproj".to_string()]),
+            "without remove_missing the stick's own project stays"
+        );
+        assert!(!stick_drive.join(project).exists(), "a diff copies nothing");
+        let done = push(
+            &open_library,
+            &stick,
+            &scratch,
+            only(false),
+            &Progress::default(),
+        )
+        .unwrap();
+        assert_eq!(done.soundswitch_files_copied, 2);
+        assert_eq!(done.backup_path, "", "no database was written");
+        assert_eq!(
+            fs::read(stick_drive.join(project).join("{A}.ssa")).unwrap(),
+            b"lighting"
+        );
+        assert!(
+            stick_drive
+                .join("SoundSwitch/stick.ssproj/.ssproj")
+                .is_file()
+        );
+
+        // The other way round the stick's projects come to the open library's drive.
+        let done = push(
+            &open_library,
+            &stick,
+            &scratch,
+            only(true),
+            &Progress::default(),
+        )
+        .unwrap();
+        assert_eq!(done.soundswitch_files_copied, 1);
+        assert!(pc_drive.join("SoundSwitch/stick.ssproj/.ssproj").is_file());
+
+        // With remove_missing the changing drive becomes the master's.
+        let prune = Options {
+            remove_missing: true,
+            ..only(false)
+        };
+        fs::remove_dir_all(pc_drive.join("SoundSwitch/stick.ssproj")).unwrap();
+        let done = push(&open_library, &stick, &scratch, prune, &Progress::default()).unwrap();
+        assert_eq!(done.soundswitch_files_removed, 1);
+        assert!(!stick_drive.join("SoundSwitch/stick.ssproj").exists());
+        assert!(
+            Path::new(&done.soundswitch_backup_path)
+                .join("stick.ssproj/.ssproj")
+                .is_file(),
+            "what was deleted was kept"
         );
     }
 

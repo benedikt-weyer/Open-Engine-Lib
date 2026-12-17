@@ -737,6 +737,16 @@ message GetLibrarySyncDiffRequest {
   // `{OEL …}` items of their comments are set, the rest of their comments stays. A track
   // whose comment here has an item that is not valid is left alone.
   bool sync_track_tags = 12;
+  // The `SoundSwitch` folder (lighting projects) beside the `Engine Library` folder of the
+  // library that is the master is copied to the drive of the library that changes, as files
+  // (its format is not known well enough to merge): each project folder (`<name>.ssproj`)
+  // becomes an exact copy of the master's, files and folders it lacks are deleted, and a
+  // fixture profile directly in `SoundSwitch` is copied if it is missing or differs. With
+  // `remove_missing`, projects and fixture profiles only the changing side has are deleted
+  // too. With `reverse` the open library's own drive changes, at once (SoundSwitch is not in
+  // the working copy). What is replaced or deleted is kept in a backup first. If the master
+  // has no `SoundSwitch` folder, nothing is done.
+  bool sync_soundswitch = 13;
 }
 // Lists are cut at 200 entries, the counts are complete.
 message GetLibrarySyncDiffResponse {
@@ -772,6 +782,13 @@ message GetLibrarySyncDiffResponse {
   // Streaming tracks that only the other library has and that would be deleted from it
   // (only with `remove_missing`; tracks with files are never deleted).
   uint32 tracks_removed = 17;
+  // `sync_soundswitch`: the files that would be copied to the changing `SoundSwitch`
+  // folder, their size, the files and folders that would be deleted from it, and the names
+  // of the projects and fixture profiles that change.
+  uint32 soundswitch_files_to_copy = 18;
+  uint64 soundswitch_bytes_to_copy = 19;
+  uint32 soundswitch_files_to_remove = 20;
+  repeated string soundswitch_changed = 21;
 }
 message SyncToLibraryRequest {
   string target_path = 1;
@@ -792,6 +809,8 @@ message SyncToLibraryRequest {
   bool skip_playlists = 10;
   bool sync_genres = 11;
   bool sync_track_tags = 12;
+  // As for `GetLibrarySyncDiffRequest`.
+  bool sync_soundswitch = 13;
 }
 message SyncToLibraryResponse {
   string target_path = 1;
@@ -807,6 +826,11 @@ message SyncToLibraryResponse {
   bool created = 9;
   // Streaming tracks that were deleted from the changed library.
   uint32 tracks_removed = 10;
+  // `sync_soundswitch`: files copied to and files and folders deleted from the changing
+  // `SoundSwitch` folder, and where what they replaced was kept (empty if nothing was).
+  uint32 soundswitch_files_copied = 11;
+  uint32 soundswitch_files_removed = 12;
+  string soundswitch_backup_path = 13;
 }
 
 message ImportFolderRequest {
