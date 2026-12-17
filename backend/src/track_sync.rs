@@ -16,6 +16,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use crate::library::{ARTWORK_DIR, Library, STEMS_DIR, base64_url, stems_file_name};
 use crate::mirror::MirrorError;
+use crate::origins::TrackKey;
 use crate::progress::{Phase, Progress};
 
 /// The folder the tracks are copied to, next to the `Engine Library` folder.
@@ -155,6 +156,9 @@ fn truncate_units(text: &str, units: usize) -> String {
 
 /// Where a track's file goes.
 pub(crate) struct Destination {
+    /// The file that is copied: the track's own file, or, if nothing is at its location, the
+    /// file at its saved origin (as playback falls back to it).
+    pub from: PathBuf,
     /// As the track's path in the other library, relative to its `Engine Library` folder.
     pub relative: String,
     pub absolute: PathBuf,
@@ -165,9 +169,12 @@ pub(crate) struct Destination {
 
 /// Where each of `tracks` (an index and the track) that has a file goes:
 /// `Engine-Tracks/Artist/Album/File`, beside `target_dir`. Names that exFAT treats as the
-/// same (it ignores case) get a number: the first track keeps the plain name.
+/// same (it ignores case) get a number: the first track keeps the plain name. A track with
+/// no file at its location is copied from its saved origin in `origins` if a file is
+/// there; the copy keeps the name of the location's file.
 pub(crate) fn destinations<'a>(
     tracks: impl IntoIterator<Item = (usize, &'a crate::library::Track)>,
+    origins: &HashMap<TrackKey, String>,
     target_dir: &Path,
     report: &mut Report,
 ) -> HashMap<usize, Destination> {
@@ -179,13 +186,20 @@ pub(crate) fn destinations<'a>(
         if track.streaming {
             continue;
         }
-        let Ok(size) = fs::metadata(&track.path).and_then(|m| {
-            if m.is_file() {
-                Ok(m.len())
-            } else {
-                Err(std::io::ErrorKind::NotFound.into())
-            }
-        }) else {
+        let size_of = |path: &Path| {
+            fs::metadata(path)
+                .ok()
+                .filter(|m| m.is_file())
+                .map(|m| m.len())
+        };
+        let origin = || {
+            let origin = PathBuf::from(origins.get(track.origin_key.as_ref()?)?);
+            Some((size_of(&origin)?, origin))
+        };
+        let Some((size, from)) = size_of(&track.path)
+            .map(|size| (size, track.path.clone()))
+            .or_else(origin)
+        else {
             report.files_missing += 1;
             continue;
         };
@@ -228,6 +242,7 @@ pub(crate) fn destinations<'a>(
             destinations.insert(
                 index,
                 Destination {
+                    from: from.clone(),
                     relative,
                     absolute,
                     size,
@@ -336,7 +351,12 @@ pub fn sync(
 ) -> Result<Report, MirrorError> {
     let mut report = Report::default();
     let destinations = if options.copy_tracks {
-        destinations(source.tracks.iter().enumerate(), &probe.dir, &mut report)
+        destinations(
+            source.tracks.iter().enumerate(),
+            &source.origins(),
+            &probe.dir,
+            &mut report,
+        )
     } else {
         HashMap::new()
     };
@@ -522,7 +542,7 @@ pub fn sync(
                     });
                 }
                 if let (true, Some(destination)) = (copy_it, destination) {
-                    place(destination, track, copy_files, progress, &mut report)?;
+                    place(destination, copy_files, progress, &mut report)?;
                 }
                 // (Whether or not its audio file is copied.)
                 if options.copy_stems {
@@ -628,7 +648,7 @@ pub fn sync(
                     )?;
                 }
                 report.added.push(index);
-                place(destination, track, copy_files, progress, &mut report)?;
+                place(destination, copy_files, progress, &mut report)?;
                 if options.copy_stems {
                     // The stems file is named after the origin the new track has.
                     let origin = if origin_taken {
@@ -798,7 +818,6 @@ fn place_stems(
 /// there and `copy_files` says to.
 fn place(
     destination: &Destination,
-    track: &crate::library::Track,
     copy_files: bool,
     progress: &Progress,
     report: &mut Report,
@@ -809,7 +828,7 @@ fn place(
     report.files_to_copy += 1;
     report.bytes_to_copy += destination.size;
     if copy_files {
-        copy_file(&track.path, &destination.absolute, progress)?;
+        copy_file(&destination.from, &destination.absolute, progress)?;
         report.copied.push(destination.absolute.clone());
     }
     Ok(())

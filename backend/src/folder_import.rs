@@ -289,6 +289,7 @@ fn add_tracks(
     let destinations = if copy_files {
         track_sync::destinations(
             wanted.iter().map(|&index| (index, &open.tracks[index])),
+            &Default::default(),
             dir,
             &mut report,
         )
@@ -417,7 +418,7 @@ fn add_tracks(
         if let Some(destination) = destination
             && !destination.present
         {
-            copy_file(&track.path, &destination.absolute, progress)?;
+            copy_file(&destination.from, &destination.absolute, progress)?;
             outcome.copied.push(destination.absolute.clone());
         }
         known.insert(relative.clone());

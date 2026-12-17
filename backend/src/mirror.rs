@@ -2368,6 +2368,76 @@ mod tests {
     }
 
     #[test]
+    fn a_track_without_a_file_at_its_location_is_copied_from_its_origin() {
+        let temp = TempDir::new("origin-copy");
+        let pc = make(
+            &temp.0,
+            "pc",
+            &[("here.mp3", 1), ("moved.mp3", 2), ("lost.mp3", 3)],
+            "",
+        );
+        fs::create_dir_all(temp.0.join("pc/Music")).unwrap();
+        fs::write(temp.0.join("pc/Music/here.mp3"), b"here").unwrap();
+        // moved.mp3 and lost.mp3 have no file at their location; moved.mp3's origin has one.
+        let elsewhere = temp.0.join("Musik");
+        fs::create_dir_all(&elsewhere).unwrap();
+        fs::write(elsewhere.join("renamed.mp3"), b"from the origin").unwrap();
+        let stick = make(&temp.0, "stick", &[], "");
+        let source = open_source(&pc, &temp.0.join("source"));
+        let key = |id: i64| ("db".to_string(), id);
+        source
+            .save_origins(
+                &[
+                    (key(2), elsewhere.join("renamed.mp3").display().to_string()),
+                    (key(3), elsewhere.join("gone.mp3").display().to_string()),
+                ],
+                false,
+            )
+            .unwrap();
+        let options = tracks(track_sync::Options {
+            copy_tracks: true,
+            ..Default::default()
+        });
+
+        let found = diff(&source, &stick, &temp.0.join("scratch"), options).unwrap();
+        assert_eq!(
+            (found.files_to_copy, found.files_missing),
+            (2, 1),
+            "lost.mp3 has a file neither at its location nor at its origin"
+        );
+        let done = push(
+            &source,
+            &stick,
+            &temp.0.join("scratch"),
+            options,
+            &Progress::default(),
+        )
+        .unwrap();
+        assert_eq!((done.tracks_added, done.files_copied), (2, 2));
+
+        let after = open(&stick, &temp.0.join("check"));
+        let copied: Vec<_> = after
+            .tracks
+            .iter()
+            .map(|t| (t.relative_path.clone(), fs::read(&t.path).unwrap()))
+            .collect();
+        assert_eq!(
+            copied,
+            [
+                (
+                    "../Engine-Tracks/Unknown Artist/Unknown Album/here.mp3".to_string(),
+                    b"here".to_vec()
+                ),
+                (
+                    "../Engine-Tracks/Unknown Artist/Unknown Album/moved.mp3".to_string(),
+                    b"from the origin".to_vec()
+                ),
+            ],
+            "the copy of the origin keeps the name of the location's file"
+        );
+    }
+
+    #[test]
     fn the_progress_follows_the_phases_and_the_bytes() {
         use std::sync::atomic::{AtomicBool, Ordering};
 
