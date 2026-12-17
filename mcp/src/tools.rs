@@ -2043,7 +2043,7 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "detect_cues",
             title: "Detect hot cues",
-            description: "Sets hot cues from tracks' structure, found from the audio on their beatgrid: pad 1 mix in (first kick), 2 breakdown 1, 3 mix out (where the outro after the last full section starts: a beat-only one or vocals without the kick; with the full mix to the end, 16 bars before it), 4 drop 1, 5 breakdown 2, 6 drop 2. Only cues that are there are set (songs without breakdowns and drops get fewer), and only on empty pads unless overwrite. Tracks need a beatgrid (analyse_track first). A few seconds a track; at most `limit` tracks a call: call again with `next_offset` while `remaining` is above 0.",
+            description: "Sets hot cues from tracks' structure, found from the audio on their beatgrid: pad 1 mix in (on a 16-bar phrase start: bar 1 if there is a beatless intro, else the phrase start nearest the first kick), 2 breakdown 1, 3 mix out (where the outro after the last full section starts: a beat-only one or vocals without the kick; with the full mix to the end, 16 bars before it), 4 drop 1, 5 breakdown 2, 6 drop 2. Only cues that are there are set (songs without breakdowns and drops get fewer), and only on empty pads unless overwrite. Tracks need a beatgrid (analyse_track first). A few seconds a track; at most `limit` tracks a call: call again with `next_offset` while `remaining` is above 0.",
             properties: json!({
                 "track_ids": ids("The tracks."),
                 "playlist_id": {"type": "integer", "description": "Instead of track_ids: the tracks of this playlist."},

@@ -14,7 +14,12 @@
 //! whose edges are moved to the nearest four-bar step from the first kick; a section shorter
 //! than four bars is part of the one before.
 //!
-//! A is the first bar with a kick. A breakdown is a stretch without the full mix of at least four
+//! A, the mix in, is on a phrase start: bar 1, 17, 33 and so on (phrases of sixteen bars,
+//! counted from the first downbeat of the track). If the track has sound before its first kick
+//! (a beatless intro of pads, vocals, atmosphere, or a fill leading in), A is bar 1, so the
+//! intro can play over the end of the previous track and the kick arrives in time. If the
+//! track starts on the kick, A is the phrase start nearest to the first kick (at an even
+//! distance the earlier one). The sections are counted from the first kick. A breakdown is a stretch without the full mix of at least four
 //! bars after it with at least two bars of a break or quiet in it (a thinner beat often leads
 //! into the break; B is where the break starts), followed by a full section of at least four
 //! bars: its drop. B and D are the first such pair, E and F the second. Without a breakdown, D
@@ -56,6 +61,8 @@ const BREAK_PULSE: f64 = 5.0;
 const MIN_OUTRO: usize = 4;
 /// Without an outro, the mix out is this many bars before the end of the full mix.
 const OUTRO_BARS: usize = 16;
+/// The mix in is on the start of a phrase of this many bars, counted from the first downbeat.
+const PHRASE: usize = 16;
 
 /// The cues, as pads: (pad 1 to 6, its label, its colour).
 pub const CUES: [(u8, &str, u32); 6] = [
@@ -382,6 +389,24 @@ fn sections(states: &[State], anchor: usize) -> Vec<(usize, usize, State)> {
     out
 }
 
+/// The bar of the mix in (see the module): bar 1 if there is sound before the first kick, else
+/// the phrase start nearest to the first kick.
+fn mix_in(states: &[State], first_kick: usize, bars: usize) -> usize {
+    let first_sound = states
+        .iter()
+        .position(|&state| state != State::Quiet)
+        .unwrap_or(first_kick);
+    if first_sound < first_kick {
+        return 0;
+    }
+    let (down, into) = (first_kick - first_kick % PHRASE, first_kick % PHRASE);
+    if into > PHRASE / 2 && down + PHRASE < bars {
+        down + PHRASE
+    } else {
+        down
+    }
+}
+
 /// The bar of the mix out (see the module): the start of the outro after the last full
 /// section, else `OUTRO_BARS` before the end of that section.
 fn mix_out(runs: &[(usize, usize, State)], first_kick: usize) -> Option<usize> {
@@ -420,7 +445,7 @@ fn find(bars: &[Bar]) -> Found {
             sections: found_sections,
         };
     };
-    cues.push((A, first_kick));
+    cues.push((A, mix_in(&states, first_kick, bars.len())));
 
     let is_drop =
         |run: &(usize, usize, State)| run.2 == State::Full && run.1 - run.0 >= MIN_SECTION;
@@ -546,11 +571,8 @@ mod tests {
 
     #[test]
     fn a_break_before_the_first_kick_is_no_breakdown() {
-        // an ambient start, a beat-only intro, then the drop
-        assert_eq!(
-            cues("BKFFFF"),
-            [(A, 16.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]
-        );
+        // an ambient start, a beat-only intro, then the drop (the mix in is the very start)
+        assert_eq!(cues("BKFFFF"), [(A, 0.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]);
     }
 
     #[test]
@@ -575,6 +597,43 @@ mod tests {
             };
         }
         assert_eq!(find(&bars).cues, [(A, 0.0), (C, 4.0 * 16.0)]);
+    }
+
+    /// `track(pattern)` with the first `silent` bars silent.
+    fn after_silence(pattern: &str, silent: usize) -> Vec<Bar> {
+        let mut bars = track(pattern);
+        for bar in &mut bars[..silent] {
+            *bar = Bar {
+                low: -40.0,
+                mid: -40.0,
+                pulse: 0.0,
+                total: -40.0,
+                ..*bar
+            };
+        }
+        bars
+    }
+
+    #[test]
+    fn a_kick_after_silence_goes_to_the_nearest_phrase_start() {
+        // A kick at bar 9 (index 8) is as far from bar 1 as from bar 17: the earlier one.
+        assert_eq!(find(&after_silence("FFFFFF", 8)).cues[0], (A, 0.0));
+        // At bar 11 it is nearer to bar 17.
+        assert_eq!(find(&after_silence("FFFFFF", 10)).cues[0], (A, 16.0 * 2.0));
+    }
+
+    #[test]
+    fn a_lead_in_before_the_kick_starts_the_mix_in_at_bar_1() {
+        // two bars of a fill (beat) before the kick are sound before it
+        let mut bars = track("BBFFFF");
+        for bar in &mut bars[14..16] {
+            *bar = Bar {
+                low: -14.0,
+                pulse: 2.0,
+                ..*bar
+            };
+        }
+        assert_eq!(find(&bars).cues[0], (A, 0.0));
     }
 
     #[test]
