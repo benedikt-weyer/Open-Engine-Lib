@@ -384,6 +384,8 @@ libsync_analysis_reverse: "Die Analyse (Beatgrid, Tempo, Tonart, Wellenform) der
 libsync_locations: Die Orte (Pfade) mit denen der geöffneten Bibliothek überschreiben
 libsync_all: "Alles synchronisieren (mit Bereinigung)"
 libsync_stems: "Die Stems der Titel kopieren, die beide Bibliotheken haben, und der kopierten (die .stems-Dateien sind groß)"
+libsync_cues: "Die Hot Cues und Loops der geöffneten Bibliothek übernehmen, wo sie abweichen (ersetzt auf der anderen Seite gesetzte Cues)"
+libsync_cues_reverse: "Die Hot Cues und Loops der anderen Bibliothek übernehmen, wo sie abweichen (ersetzt in der geöffneten Bibliothek gesetzte Cues)"
 libsync_soundswitch: "Die SoundSwitch-Lichtprojekte auf das Laufwerk der anderen Bibliothek kopieren (jedes wird eine genaue Kopie des der geöffneten)"
 libsync_soundswitch_reverse: "Die SoundSwitch-Lichtprojekte auf das Laufwerk der geöffneten Bibliothek kopieren (jedes wird eine genaue Kopie des der anderen; sofort geschrieben)"
 libsync_soundswitch_summary: "SoundSwitch: {copy} Dateien zu kopieren ({size}), {remove} zu löschen, in {names}"

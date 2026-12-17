@@ -2727,6 +2727,73 @@ mod tests {
     }
 
     #[test]
+    fn hot_cues_and_loops_of_tracks_both_have_are_synced_when_asked() {
+        let temp = TempDir::new("cues");
+        let (pc, stick) = with_files(&temp.0);
+        let cue_columns = |library: &Path| {
+            let connection =
+                Connection::open(library.join(DATABASE_DIR).join(MAIN_DATABASE)).unwrap();
+            connection
+                .execute_batch(
+                    "ALTER TABLE PerformanceData ADD COLUMN quickCues BLOB;
+                     ALTER TABLE PerformanceData ADD COLUMN loops BLOB;",
+                )
+                .unwrap();
+            connection
+        };
+        // Track 1: new cues in the open library, other ones on the stick, same loops.
+        // Track 2: the open library has none, the stick has its own: they stay.
+        cue_columns(&pc)
+            .execute_batch(
+                "UPDATE PerformanceData SET quickCues = x'01', loops = x'aa' WHERE trackId = 1;",
+            )
+            .unwrap();
+        cue_columns(&stick)
+            .execute_batch(
+                "UPDATE PerformanceData SET quickCues = x'09', loops = x'aa' WHERE trackId = 1;
+                 UPDATE PerformanceData SET quickCues = x'07' WHERE trackId = 2;",
+            )
+            .unwrap();
+        let source = open_source(&pc, &temp.0.join("source"));
+        let cues_of = |track: i64| -> (Option<Vec<u8>>, Option<Vec<u8>>) {
+            Connection::open(stick.join(DATABASE_DIR).join(MAIN_DATABASE))
+                .unwrap()
+                .query_row(
+                    "SELECT quickCues, loops FROM PerformanceData WHERE trackId = ?1",
+                    [track],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .unwrap()
+        };
+        let options = tracks(track_sync::Options {
+            cues: true,
+            ..Default::default()
+        });
+
+        let none = diff(&source, &stick, &temp.0.join("scratch"), Options::default()).unwrap();
+        assert_eq!(none.tracks_changed, 0, "not without the option");
+        let found = diff(&source, &stick, &temp.0.join("scratch"), options).unwrap();
+        assert_eq!(found.tracks_changed, 1);
+        let fields: Vec<_> = found.changed_tracks[0]
+            .fields
+            .iter()
+            .map(|field| field.field.as_str())
+            .collect();
+        assert_eq!(fields, ["cues"], "the loops are the same");
+
+        push(
+            &source,
+            &stick,
+            &temp.0.join("scratch"),
+            options,
+            &Progress::default(),
+        )
+        .unwrap();
+        assert_eq!(cues_of(1), (Some(vec![0x01]), Some(vec![0xaa])));
+        assert_eq!(cues_of(2), (Some(vec![0x07]), None), "nothing to give");
+    }
+
+    #[test]
     fn a_track_analysed_again_is_seen_as_different_and_its_analysis_is_synced() {
         let temp = TempDir::new("analysis");
         let (pc, stick) = with_files(&temp.0);

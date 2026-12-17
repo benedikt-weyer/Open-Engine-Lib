@@ -264,6 +264,8 @@ pub struct Strings {
     pub libsync_locations: String,
     pub libsync_copy: String,
     pub libsync_stems: String,
+    pub libsync_cues: String,
+    pub libsync_cues_reverse: String,
     pub libsync_soundswitch: String,
     pub libsync_soundswitch_reverse: String,
     pub libsync_soundswitch_summary: String,

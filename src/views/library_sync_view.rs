@@ -46,6 +46,10 @@ pub struct Options {
     pub copy_tracks: bool,
     /// The copied tracks' `.stems` files are copied too (they are big).
     pub copy_stems: bool,
+    /// The hot cues and loops of the tracks both libraries have replace the other library's
+    /// where they differ. Off unless asked for, even in "Sync all": cues set on a player
+    /// would be lost.
+    pub cues: bool,
     /// The master's SoundSwitch projects are copied to the other drive (each becomes an
     /// exact copy).
     pub soundswitch: bool,
@@ -72,6 +76,7 @@ impl Default for Options {
             copy_tracks: true,
             copy_stems: true,
             soundswitch: true,
+            cues: false,
             analysis: true,
             reverse: false,
         }
@@ -90,6 +95,7 @@ pub enum Setting {
     CopyTracks,
     CopyStems,
     SoundSwitch,
+    Cues,
     Analysis,
     Reverse,
     /// The "Sync all (with prune)" button: everything on, the direction as it is.
@@ -101,6 +107,7 @@ impl Options {
     pub fn is_all(self) -> bool {
         self == Self {
             reverse: self.reverse,
+            cues: self.cues,
             ..Self::default()
         }
     }
@@ -122,11 +129,13 @@ impl Options {
             Setting::CopyTracks => self.copy_tracks = on,
             Setting::CopyStems => self.copy_stems = on,
             Setting::SoundSwitch => self.soundswitch = on,
+            Setting::Cues => self.cues = on,
             Setting::Analysis => self.analysis = on,
             Setting::Reverse => self.reverse = on,
             Setting::All => {
                 self = Self {
                     reverse: self.reverse,
+                    cues: self.cues,
                     ..Self::default()
                 }
             }
@@ -502,6 +511,12 @@ fn ready<'a>(
             words(&strings.libsync_analysis, &strings.libsync_analysis_reverse),
             options.analysis,
             Setting::Analysis,
+            true
+        ),
+        tick(
+            words(&strings.libsync_cues, &strings.libsync_cues_reverse),
+            options.cues,
+            Setting::Cues,
             true
         ),
         tick(

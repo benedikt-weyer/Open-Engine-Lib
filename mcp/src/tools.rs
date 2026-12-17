@@ -856,6 +856,7 @@ impl Session {
         );
         let track_tags = flag("track_tags")?;
         let soundswitch = flag("soundswitch")?;
+        let cues = flag("cues")?;
         let (copy_tracks, copy_stems, analysis, reverse, create) = (
             flag("copy_tracks")?,
             flag("copy_stems")?,
@@ -879,6 +880,7 @@ impl Session {
                     sync_analysis: analysis,
                     skip_playlists: !playlists,
                     sync_soundswitch: soundswitch,
+                    sync_cues: cues,
                 })
                 .await?
                 .into_inner();
@@ -932,6 +934,7 @@ impl Session {
                 sync_analysis: analysis,
                 skip_playlists: !playlists,
                 sync_soundswitch: soundswitch,
+                sync_cues: cues,
             })
             .await?
             .into_inner();
@@ -2081,7 +2084,7 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "sync_to_library",
             title: "Sync to another library",
-            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, energy/set position/vocal, analysis, paths), optionally copying the audio files, stems and SoundSwitch projects. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
+            description: "Makes another Engine library (say a USB stick's) like the open one, as the app's \"Sync to…\" does: its playlists and smart playlists, and whatever of the tracks both have is asked for (stars, genres, energy/set position/vocal, analysis, hot cues and loops, paths), optionally copying the audio files, stems and SoundSwitch projects. Without apply it only says what would change; with apply it writes the other library (backing up its database first). With reverse the other library is the master and the open library's working copy changes instead. Only apply when the user asks.",
             properties: json!({
                 "target_path": {"type": "string", "description": "The other library's `Engine Library` folder, or the drive or folder that holds it."},
                 "apply": {"type": "boolean", "description": "Do it; else only preview. Default false."},
@@ -2091,6 +2094,7 @@ pub fn definitions() -> Vec<Value> {
                 "genres": {"type": "boolean"},
                 "track_tags": {"type": "boolean", "description": "Energy, set position and vocal: the {OEL …} items of the comments (the rest of each comment stays)."},
                 "analysis": {"type": "boolean", "description": "Beatgrid, tempo, key and waveform."},
+                "cues": {"type": "boolean", "description": "Hot cues and loops of the tracks both have, where they differ (replaces cues set on the other side, say on a player)."},
                 "locations": {"type": "boolean", "description": "Overwrite the track paths as written (only when both libraries are laid out the same)."},
                 "copy_tracks": {"type": "boolean", "description": "Copy the audio files to an Engine-Tracks folder beside the library that changes, and add the tracks it lacks."},
                 "copy_stems": {"type": "boolean", "description": "Copy the .stems files too (big)."},

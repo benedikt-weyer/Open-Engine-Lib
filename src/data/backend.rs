@@ -1102,6 +1102,7 @@ pub async fn library_sync_diff(
             reverse: options.reverse,
             create_if_missing: true,
             sync_soundswitch: options.soundswitch,
+            sync_cues: options.cues,
         })
         .await
         .map(|response| Arc::new(response.into_inner()))
@@ -1130,6 +1131,7 @@ pub async fn sync_to_library(
             reverse: options.reverse,
             create_if_missing: true,
             sync_soundswitch: options.soundswitch,
+            sync_cues: options.cues,
         })
         .await
         .map(|response| response.into_inner())

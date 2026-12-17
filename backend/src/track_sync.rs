@@ -51,6 +51,10 @@ pub struct Options {
     /// The analysis of the open library's track (beatgrid, track data, overview, tempo and
     /// key) replaces the other library's where it differs, if the track has an analysis.
     pub analysis: bool,
+    /// The hot cues and loops of the open library's track replace the other library's where
+    /// they differ, if the open library's track has them (cues set on the other side, say on
+    /// a player, are lost).
+    pub cues: bool,
 }
 
 impl Options {
@@ -62,6 +66,7 @@ impl Options {
             || self.copy_tracks
             || self.copy_stems
             || self.analysis
+            || self.cues
     }
 }
 
@@ -74,6 +79,8 @@ const ANALYSIS_BLOBS: [&str; 4] = [
     "highResolutionWaveFormData",
 ];
 const ANALYSIS_TRACK: [&str; 4] = ["bpmAnalyzed", "bpm", "key", "isAnalyzed"];
+/// The `PerformanceData` columns that hold a track's hot cues and loops.
+const CUE_BLOBS: [&str; 2] = ["quickCues", "loops"];
 
 /// What the track part did, or in a diff would do.
 #[derive(Debug, Default)]
@@ -407,6 +414,10 @@ pub fn sync(
         .into_iter()
         .filter(|name| performance.iter().any(|column| column == name))
         .collect();
+    let cue_blobs: Vec<&str> = CUE_BLOBS
+        .into_iter()
+        .filter(|name| performance.iter().any(|column| column == name))
+        .collect();
     let analysis_track: Vec<&str> = ANALYSIS_TRACK
         .into_iter()
         .filter(|name| own.iter().any(|column| column == name) && theirs.iter().any(|c| c == name))
@@ -507,6 +518,14 @@ pub fn sync(
                     )?
                 {
                     fields.push(change);
+                }
+                if options.cues {
+                    fields.extend(sync_cues(
+                        &transaction,
+                        track.db_id,
+                        other.db_id,
+                        &cue_blobs,
+                    )?);
                 }
 
                 let mut copy_it = false;
@@ -693,6 +712,53 @@ pub fn sync(
 /// database that is changed, if the source has one that is different: the columns of
 /// `blobs` (where the source has a value; Engine's overview is not wiped by a source that has
 /// none) and, with them, the tempo, key and flag of the track. Returns what changed.
+/// Copies the hot cues and loops (`blobs`, the columns of `CUE_BLOBS` both libraries have) of
+/// the source's track `from` to the other library's track `to` where the source has them and
+/// they differ. A change per column that changed.
+fn sync_cues(
+    transaction: &rusqlite::Transaction<'_>,
+    from: i64,
+    to: i64,
+    blobs: &[&str],
+) -> rusqlite::Result<Vec<api::FieldChange>> {
+    let mut changes = Vec::new();
+    for name in blobs {
+        let differs: Option<(bool, bool)> = transaction
+            .query_row(
+                &format!(
+                    "SELECT s.{name} IS NOT NULL AND s.{name} IS NOT m.{name}, m.{name} IS NULL \
+                     FROM src.PerformanceData s, main.PerformanceData m \
+                     WHERE s.trackId = ?1 AND m.trackId = ?2"
+                ),
+                (from, to),
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        let Some((true, empty)) = differs else {
+            continue;
+        };
+        transaction.execute(
+            &format!(
+                "UPDATE main.PerformanceData \
+                 SET {name} = (SELECT {name} FROM src.PerformanceData WHERE trackId = ?1) \
+                 WHERE trackId = ?2"
+            ),
+            (from, to),
+        )?;
+        changes.push(api::FieldChange {
+            field: if *name == "quickCues" {
+                "cues"
+            } else {
+                "loops"
+            }
+            .into(),
+            source_value: if empty { String::new() } else { "(set)".into() },
+            working_value: "(changed)".into(),
+        });
+    }
+    Ok(changes)
+}
+
 fn sync_analysis(
     transaction: &rusqlite::Transaction<'_>,
     from: i64,

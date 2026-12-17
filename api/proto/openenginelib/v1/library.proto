@@ -747,6 +747,11 @@ message GetLibrarySyncDiffRequest {
   // the working copy). What is replaced or deleted is kept in a backup first. If the master
   // has no `SoundSwitch` folder, nothing is done.
   bool sync_soundswitch = 13;
+  // The hot cues and loops of each track both libraries have are copied to the library that
+  // changes where they differ, if the track has them in the library they come from. Cues and
+  // loops set only on the changing side (on a player, say) are replaced. Tracks that
+  // `copy_tracks` adds get them anyway.
+  bool sync_cues = 14;
 }
 // Lists are cut at 200 entries, the counts are complete.
 message GetLibrarySyncDiffResponse {
@@ -811,6 +816,7 @@ message SyncToLibraryRequest {
   bool sync_track_tags = 12;
   // As for `GetLibrarySyncDiffRequest`.
   bool sync_soundswitch = 13;
+  bool sync_cues = 14;
 }
 message SyncToLibraryResponse {
   string target_path = 1;
