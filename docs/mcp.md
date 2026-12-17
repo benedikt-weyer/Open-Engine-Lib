@@ -44,6 +44,7 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `list_playlists`, `get_playlist` | The tree (paths of titles, smart rules) and one playlist's tracks in order | `ListPlaylists`, `ListTracks` |
 | `create_playlist` | A playlist, optionally in another and with tracks | `CreatePlaylist`, `SetPlaylistTracks` |
 | `add_tracks_to_playlist`, `remove_tracks_from_playlist`, `set_playlist_tracks` | Change an ordinary playlist's tracks and their order | `SetPlaylistTracks` |
+| `remove_tracks` | Take tracks out of the library with their analysis and playlist entries (audio files stay) | `RemoveTracks` |
 | `rename_playlist`, `move_playlist`, `delete_playlist` | As in the sidebar; smart playlists can be moved into an ordinary playlist (or the top level) and deleted too | `RenamePlaylist`, `MovePlaylist`, `DeletePlaylist` |
 | `create_smart_playlist`, `update_smart_playlist` | Smart playlists from rules (`field`, `condition`, `value`), at the top level or in an ordinary playlist (`parent_id`) | `CreateSmartPlaylist`, `UpdateSmartPlaylist` |
 | `set_rating` | Stars for several tracks | `SetRating` |
@@ -60,7 +61,7 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `play_tracks`, `toggle_pause`, `stop_playback`, `playback_status` | Play on this computer | `Play`, `TogglePause`, `Stop`, `GetStatus` |
 | `connect_dj_unit`, `dj_unit_status`, `disconnect_dj_unit` | Follow a DJ unit on the network over StageLinQ (an SC LIVE 4, a Prime player; see `docs/architecture.md`): what its decks do (track, file, playing, tempo, playhead, fader, master) and, if a library is open, each loaded deck's track in it (`library_track`). `connect_dj_unit` waits up to 8 seconds for the unit. Only reads: the unit can't be controlled | `StageLinqService.SetEnabled`/`GetState`, `FindTracksByPath`, `ListTracks` |
 
-`save_changes`, `discard_changes`, `sync_to_library` and `delete_playlist` are marked destructive (`destructiveHint`), so clients ask before they run them. The server's instructions also tell the model to save only when the user asks. The read-only tools are marked `readOnlyHint`.
+`save_changes`, `discard_changes`, `sync_to_library`, `delete_playlist` and `remove_tracks` are marked destructive (`destructiveHint`), so clients ask before they run them. The server's instructions also tell the model to save only when the user asks. The read-only tools are marked `readOnlyHint`.
 
 Each tool that needs tracks fetches the whole list from the backend (`ListTracks`) and filters it in the server, rather than keeping a copy. That is quick on the loopback connection, and it cannot go stale after an edit.
 

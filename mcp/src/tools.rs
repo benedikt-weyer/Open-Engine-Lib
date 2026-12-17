@@ -14,7 +14,7 @@ use open_engine_api::v1::{
     GetLibraryStatusRequest, GetLibrarySyncDiffRequest, GetLoopsRequest, GetStatusRequest,
     GetSyncDiffRequest, ListPlaylistsRequest, ListTracksRequest, Loop, MovePlaylistRequest,
     OpenLibraryRequest, OpenLocalFolderRequest, PlayRequest, Playlist, PullFromSourceRequest,
-    RenamePlaylistRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
+    RemoveTracksRequest, RenamePlaylistRequest, SetCuesRequest, SetGenreRequest, SetLoopsRequest,
     SetPlaylistTracksRequest, SetPosition, SetRatingRequest, SetTrackTagsRequest, SmartRule,
     SmartRules, StopRequest, SyncToLibraryRequest, SyncToSourceRequest, TogglePauseRequest, Track,
     UpdateSmartPlaylistRequest, Vocal,
@@ -116,6 +116,7 @@ impl Session {
             "add_tracks_to_playlist" => self.add_tracks_to_playlist(args).await,
             "remove_tracks_from_playlist" => self.remove_tracks_from_playlist(args).await,
             "set_playlist_tracks" => self.set_playlist_tracks_tool(args).await,
+            "remove_tracks" => self.remove_tracks(args).await,
             "rename_playlist" => self.rename_playlist(args).await,
             "move_playlist" => self.move_playlist(args).await,
             "delete_playlist" => self.delete_playlist(args).await,
@@ -533,6 +534,21 @@ impl Session {
         let mut answer = json!({"playlist_id": id, "tracks": total});
         note_left_out(&mut answer, wanted, total);
         Ok(answer)
+    }
+
+    async fn remove_tracks(&mut self, args: &Args<'_>) -> Outcome {
+        let mut client = self.library(args).await?;
+        let removed = client
+            .remove_tracks(RemoveTracksRequest {
+                track_ids: args.u32_list("track_ids")?,
+            })
+            .await?
+            .into_inner();
+        Ok(json!({
+            "removed": removed.removed,
+            "playlist_entries_removed": removed.playlist_entries,
+            "note": "taken out of the working copy with their playlist entries (audio files stay); track and playlist ids changed: fetch them again; save_changes writes it to the library",
+        }))
     }
 
     async fn rename_playlist(&mut self, args: &Args<'_>) -> Outcome {
@@ -1967,6 +1983,18 @@ pub fn definitions() -> Vec<Value> {
             required: &["playlist_id", "track_ids"],
             read_only: false,
             destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "remove_tracks",
+            title: "Remove tracks from the library",
+            description: "Takes tracks out of the library (the working copy): their rows, analysis and playlist entries. Their audio files stay where they are. Track ids change afterwards: fetch them again. For duplicates or tracks whose file is gone.",
+            properties: json!({
+                "track_ids": ids("The tracks to remove."),
+            }),
+            required: &["track_ids"],
+            read_only: false,
+            destructive: true,
             library: true,
         },
         Tool {
