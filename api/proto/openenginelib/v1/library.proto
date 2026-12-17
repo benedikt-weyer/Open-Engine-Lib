@@ -495,6 +495,11 @@ message DetectCuesRequest {
   repeated uint32 track_ids = 1;
   // Replace cues on pads 1 to 6 that are set already.
   bool overwrite = 2;
+  // Replace the cues on pads 1 to 6 that an earlier detection set and that are still as it
+  // set them, and leave the others (set or moved by hand) alone. Open Engine Lib records the
+  // cues it writes, with their positions, in its own database (`AutoCue`); a cue from before
+  // that record counts as automatic if it has the label the detection gives that pad.
+  bool replace_auto = 3;
 }
 message DetectedCues {
   uint32 track_id = 1;

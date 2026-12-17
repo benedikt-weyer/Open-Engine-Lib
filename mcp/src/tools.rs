@@ -696,6 +696,7 @@ impl Session {
 
     async fn detect_cues(&mut self, args: &Args<'_>) -> Outcome {
         let mut client = self.library(args).await?;
+        let replace_auto = args.opt_bool("replace_auto")?.unwrap_or(true);
         let overwrite = args.opt_bool("overwrite")?.unwrap_or(false);
         let limit = args.opt_u32("limit")?.unwrap_or(100).clamp(1, 500) as usize;
         let offset = args.opt_u32("offset")?.unwrap_or(0) as usize;
@@ -716,6 +717,7 @@ impl Session {
             .detect_cues(DetectCuesRequest {
                 track_ids: now.clone(),
                 overwrite,
+                replace_auto,
             })
             .await?
             .into_inner();
@@ -748,7 +750,7 @@ impl Session {
             "remaining": wanted.len().saturating_sub(next),
             "next_offset": (next < wanted.len()).then_some(next),
             "tracks": found,
-            "note": "pads 1-6: mix in, breakdown 1, mix out, drop 1, breakdown 2, drop 2; only cues found and only on empty pads unless overwrite; written to the working copy",
+            "note": "pads 1-6: mix in, breakdown 1, mix out, drop 1, breakdown 2, drop 2, always all six (estimated where not found); written to empty pads and over the detection's own earlier cues (unless replace_auto is false), over every cue with overwrite; written to the working copy",
         }))
     }
 
@@ -2043,11 +2045,12 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "detect_cues",
             title: "Detect hot cues",
-            description: "Sets hot cues from tracks' structure, found from the audio on their beatgrid: pad 1 mix in (on a 16-bar phrase start: bar 1 if there is a beatless intro, else the phrase start nearest the first kick), 2 breakdown 1, 3 mix out (where the outro after the last full section starts: a beat-only one or vocals without the kick; with the full mix to the end, 16 bars before it), 4 drop 1, 5 breakdown 2, 6 drop 2. Only cues that are there are set (songs without breakdowns and drops get fewer), and only on empty pads unless overwrite. Tracks need a beatgrid (analyse_track first). A few seconds a track; at most `limit` tracks a call: call again with `next_offset` while `remaining` is above 0.",
+            description: "Sets hot cues from tracks' structure, found from the audio on their beatgrid: pad 1 mix in (on a 16-bar phrase start: bar 1 if there is a beatless intro, else the phrase start nearest the first kick), 2 breakdown 1, 3 mix out (where the outro after the last full section starts: a beat-only one or vocals without the kick; with the full mix to the end, 16 bars before it), 4 drop 1, 5 breakdown 2, 6 drop 2. All six are always set: where a part is not found it is estimated (drops at the loudest 8 bars, breakdowns at the quietest before their drop, mix out 16 bars before the end, on the 8-bar grid). They go on empty pads and replace cues an earlier detection set that were not moved by hand (replace_auto, default true); overwrite replaces every cue on pads 1-6. Tracks need a beatgrid (analyse_track first). A few seconds a track; at most `limit` tracks a call: call again with `next_offset` while `remaining` is above 0.",
             properties: json!({
                 "track_ids": ids("The tracks."),
                 "playlist_id": {"type": "integer", "description": "Instead of track_ids: the tracks of this playlist."},
-                "overwrite": {"type": "boolean", "description": "Replace cues on pads 1-6 that are set. Default false."},
+                "overwrite": {"type": "boolean", "description": "Replace every cue on pads 1-6, also ones set by hand. Default false."},
+                "replace_auto": {"type": "boolean", "description": "Replace the cues an earlier detection set that are still where it put them (cues set or moved by hand stay). Default true."},
                 "limit": {"type": "integer", "description": "Tracks in this call; default 100, at most 500."},
                 "offset": {"type": "integer", "description": "Where to go on in the list (next_offset of the last call)."},
             }),

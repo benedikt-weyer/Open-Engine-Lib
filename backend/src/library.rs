@@ -1274,6 +1274,25 @@ impl Library {
             .unwrap_or_default()
     }
 
+    /// The cues the cue detection set on the track `key` that are recorded as its own (see
+    /// `Origins::auto_cues`), in the working copy.
+    pub fn auto_cues(&self, key: &TrackKey) -> HashMap<usize, f64> {
+        Origins::open_existing(&self.origins_path())
+            .ok()
+            .flatten()
+            .map(|origins| origins.auto_cues(key))
+            .unwrap_or_default()
+    }
+
+    /// Records `cues` (pad, seconds) as the track `key`'s automatic cues in the working copy.
+    pub fn record_auto_cues(&self, key: &TrackKey, cues: &[(usize, f64)]) -> Result<(), EditError> {
+        let origins = Origins::open(&self.origins_path())
+            .map_err(|error| EditError::Cache(std::io::Error::other(error)))?;
+        cache::mark_edited(&self.cache).map_err(EditError::Cache)?;
+        origins.record_auto_cues(key, cues)?;
+        Ok(())
+    }
+
     /// The folder all saved origins are in (see `origins::common_prefix`) and how many
     /// origins there are. Empty and 0 if none is saved.
     pub fn origin_prefix(&self) -> (String, usize) {

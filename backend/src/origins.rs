@@ -205,6 +205,56 @@ impl Origins {
         Ok(())
     }
 
+    /// The hot cues that Open Engine Lib's cue detection set on the track and that are still
+    /// as it set them, as (pad 0 to 7, position in seconds). The table is made when the first
+    /// is recorded, so a database without it has none.
+    pub fn auto_cues(&self, track: &TrackKey) -> HashMap<usize, f64> {
+        let connection = self.connection.lock().expect("origins lock");
+        let Ok(mut statement) = connection.prepare(
+            "SELECT slot, positionSeconds FROM AutoCue WHERE databaseUuid = ?1 AND trackId = ?2",
+        ) else {
+            return HashMap::new();
+        };
+        statement
+            .query_map((&track.0, track.1), |row| {
+                Ok((row.get::<_, i64>(0)? as usize, row.get(1)?))
+            })
+            .map(|rows| rows.flatten().collect())
+            .unwrap_or_default()
+    }
+
+    /// Makes `cues` (pad, position in seconds) the track's automatic cues, replacing what was
+    /// recorded for it.
+    pub fn record_auto_cues(
+        &self,
+        track: &TrackKey,
+        cues: &[(usize, f64)],
+    ) -> rusqlite::Result<()> {
+        let mut connection = self.connection.lock().expect("origins lock");
+        let transaction = connection.transaction()?;
+        transaction.execute_batch(
+            "CREATE TABLE IF NOT EXISTS AutoCue (
+                databaseUuid TEXT NOT NULL,
+                trackId INTEGER NOT NULL,
+                slot INTEGER NOT NULL,
+                positionSeconds REAL NOT NULL,
+                PRIMARY KEY (databaseUuid, trackId, slot)
+             )",
+        )?;
+        transaction.execute(
+            "DELETE FROM AutoCue WHERE databaseUuid = ?1 AND trackId = ?2",
+            (&track.0, track.1),
+        )?;
+        for &(slot, position) in cues {
+            transaction.execute(
+                "INSERT INTO AutoCue (databaseUuid, trackId, slot, positionSeconds) \
+                 VALUES (?1, ?2, ?3, ?4)",
+                (&track.0, track.1, slot as i64, position),
+            )?;
+        }
+        transaction.commit()
+    }
+
     /// Every origin that is saved.
     pub fn all(&self) -> rusqlite::Result<HashMap<TrackKey, String>> {
         let connection = self.connection.lock().expect("origins lock");
@@ -364,6 +414,34 @@ mod tests {
         // The same again, or the same place, changes nothing.
         assert_eq!(origins.replace_prefix("/old", "/new").unwrap(), 0);
         assert_eq!(origins.replace_prefix("/new", "/new").unwrap(), 0);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn automatic_cues_are_recorded_per_track_and_replaced_as_a_whole() {
+        let folder = std::env::temp_dir().join(format!(
+            "open-engine-lib-origins-auto-cues-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&folder);
+        let origins = Origins::open(&folder.join(FILE)).unwrap();
+        assert!(
+            origins.auto_cues(&key("a", 1)).is_empty(),
+            "no table is none"
+        );
+        origins
+            .record_auto_cues(&key("a", 1), &[(0, 1.5), (3, 64.0)])
+            .unwrap();
+        origins.record_auto_cues(&key("a", 2), &[(0, 2.0)]).unwrap();
+        assert_eq!(
+            origins.auto_cues(&key("a", 1)),
+            HashMap::from([(0, 1.5), (3, 64.0)])
+        );
+        origins
+            .record_auto_cues(&key("a", 1), &[(3, 70.0)])
+            .unwrap();
+        assert_eq!(origins.auto_cues(&key("a", 1)), HashMap::from([(3, 70.0)]));
+        assert_eq!(origins.auto_cues(&key("a", 2)), HashMap::from([(0, 2.0)]));
         let _ = std::fs::remove_dir_all(&folder);
     }
 

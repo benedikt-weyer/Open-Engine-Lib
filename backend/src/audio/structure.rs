@@ -8,18 +8,22 @@
 //! bars of the track (its 90th percentile), and how much the low band pulses on the beats
 //! (its peak at each beat against the middle of the gap after it, in dB). A bar is then
 //! *full* (the low band within 5 dB of the loud bars, and the mids within 10 dB), a *break*
-//! (no low band to speak of: below -12 dB, or below -6 dB with a pulse under 5 dB), *quiet*,
-//! or *beat* (the rest: a kick or bass without the full mix). The low band and the pulse are smoothed
+//! (no kick: a pulse under 2.5 dB, even if a rumble bass goes on; or no low band to speak of:
+//! below -12 dB, or below -6 dB with a pulse under 5 dB), *quiet*, or *beat* (the rest: a kick
+//! or bass without the full mix). The low band and the pulse are smoothed
 //! over three bars, the states by a majority over five, and runs of a state are sections,
-//! whose edges are moved to the nearest four-bar step from the first kick; a section shorter
-//! than four bars is part of the one before.
+//! whose edges are moved onto the grid counted from the first downbeat of the track (the same
+//! one the mix in is on): to an eight-bar boundary if one is at most two bars away (breakdowns
+//! and drops almost always start on one, and the smoothing can shift an edge by two bars),
+//! else to the nearest four-bar step; a section shorter than four bars is part of the one
+//! before.
 //!
 //! A, the mix in, is on a phrase start: bar 1, 17, 33 and so on (phrases of sixteen bars,
 //! counted from the first downbeat of the track). If the track has sound before its first kick
 //! (a beatless intro of pads, vocals, atmosphere, or a fill leading in), A is bar 1, so the
 //! intro can play over the end of the previous track and the kick arrives in time. If the
 //! track starts on the kick, A is the phrase start nearest to the first kick (at an even
-//! distance the earlier one). The sections are counted from the first kick. A breakdown is a stretch without the full mix of at least four
+//! distance the earlier one). A breakdown is a stretch without the full mix of at least four
 //! bars after it with at least two bars of a break or quiet in it (a thinner beat often leads
 //! into the break; B is where the break starts), followed by a full section of at least four
 //! bars: its drop. B and D are the first such pair, E and F the second. Without a breakdown, D
@@ -29,7 +33,12 @@
 //! last full one if at least four bars of beat or break follow the full mix (a beat-only
 //! outro, or an ending of vocals without the kick; a quiet tail does not count). If the full
 //! mix goes on to the end (vocals and bass to the last bar), C is sixteen bars before its end,
-//! if that full section is long enough. A cue that is not there is not set.
+//! if that full section is long enough.
+//!
+//! Every track gets all six cues. One that is not found is estimated (see `complete`): on the
+//! eight-bar grid, a drop where the music is loudest, a breakdown where it is quietest before
+//! its drop, the mix out sixteen bars before the end, always in the order mix in, breakdown 1,
+//! drop 1, breakdown 2, drop 2, mix out.
 
 use std::path::Path;
 
@@ -57,6 +66,9 @@ const BREAK_LOW: f64 = -12.0;
 /// ...or below this with a pulse under `BREAK_PULSE`.
 const THIN_LOW: f64 = -6.0;
 const BREAK_PULSE: f64 = 5.0;
+/// A bar whose kick pulses less than this is a break whatever the bass does (a breakdown that
+/// keeps a rumble bass, or drops only the kick).
+const KICKLESS_PULSE: f64 = 2.5;
 /// An outro (beat or break after the full mix) has at least this many bars.
 const MIN_OUTRO: usize = 4;
 /// Without an outro, the mix out is this many bars before the end of the full mix.
@@ -315,6 +327,8 @@ fn classify(bars: &[Bar]) -> Vec<State> {
             let (bar, low, pulse) = (&bars[i], smoothed(|b| b.low, i), smoothed(|b| b.pulse, i));
             if bar.total < -24.0 {
                 State::Quiet
+            } else if pulse < KICKLESS_PULSE {
+                State::Break
             } else if low >= FULL_LOW && bar.mid >= FULL_MID {
                 State::Full
             } else if low < BREAK_LOW || (low < THIN_LOW && pulse < BREAK_PULSE) {
@@ -347,7 +361,8 @@ fn smooth(states: &[State]) -> Vec<State> {
         .collect()
 }
 
-/// Runs of states as (first bar, end bar, state), edges on four-bar steps from `anchor`.
+/// Runs of states as (first bar, end bar, state), edges on the grid from `anchor`: an
+/// eight-bar boundary at most two bars away, else the nearest four-bar step.
 fn sections(states: &[State], anchor: usize) -> Vec<(usize, usize, State)> {
     let states = smooth(states);
     let mut runs: Vec<(usize, usize, State)> = Vec::new();
@@ -361,7 +376,13 @@ fn sections(states: &[State], anchor: usize) -> Vec<(usize, usize, State)> {
     let count = states.len();
     for run in runs.iter_mut().skip(1) {
         let offset = run.0 as f64 - anchor as f64;
-        let snapped = anchor as f64 + (offset / 4.0).round() * 4.0;
+        let eight = (offset / 8.0).round() * 8.0;
+        let snapped = anchor as f64
+            + if (offset - eight).abs() <= 2.0 {
+                eight
+            } else {
+                (offset / 4.0).round() * 4.0
+            };
         run.0 = (snapped.max(0.0) as usize).min(count);
     }
     for i in 0..runs.len().saturating_sub(1) {
@@ -387,6 +408,94 @@ fn sections(states: &[State], anchor: usize) -> Vec<(usize, usize, State)> {
         }
     }
     out
+}
+
+/// How loud a bar is for guessing a cue: its low band and mids, less for a weak kick, so that a
+/// drop is loud and a breakdown (with or without a rumble bass) is quiet.
+fn energy(bar: &Bar) -> f64 {
+    bar.low + bar.mid + (bar.pulse.min(10.0) - 10.0)
+}
+
+/// `found` (cue, bar) with every cue of `CUES` that is missing estimated, so that all six are
+/// set, in the order mix in, breakdown 1, drop 1, breakdown 2, drop 2, mix out, sorted by cue.
+/// An estimate is on the eight-bar grid from the first downbeat: a drop is the loudest eight
+/// bars where it can be, a breakdown the quietest eight bars before its drop, the mix out
+/// sixteen bars before the end. Found cues are kept; one that would break the order is
+/// replaced by an estimate.
+fn complete(bars: &[Bar], found: Vec<(usize, usize)>, mix_in: usize) -> Vec<(usize, usize)> {
+    let n = bars.len();
+    let last = n - 1;
+    let get = |cue: usize| found.iter().find(|&&(c, _)| c == cue).map(|&(_, bar)| bar);
+    // The mean energy of the eight bars from `start`.
+    let window = |start: usize| {
+        let end = (start + 8).min(n);
+        bars[start..end].iter().map(energy).sum::<f64>() / (end - start).max(1) as f64
+    };
+    // The eight-bar step in `from..=to` whose window is loudest (or quietest).
+    let pick = |from: usize, to: usize, loudest: bool| -> Option<usize> {
+        let first = from.div_ceil(8) * 8;
+        (first..=to.min(last))
+            .step_by(8)
+            .map(|bar| (bar, window(bar)))
+            .reduce(|best, next| {
+                let better = if loudest {
+                    next.1 > best.1
+                } else {
+                    next.1 < best.1
+                };
+                if better { next } else { best }
+            })
+            .map(|(bar, _)| bar)
+    };
+    // A bar between `low` and `high`, on the four-bar grid if one is strictly between them.
+    let between = |low: usize, high: usize| {
+        let middle = (low + high) / 2;
+        let on_grid = middle / 4 * 4;
+        if on_grid > low && on_grid < high {
+            on_grid
+        } else {
+            middle.clamp(low.min(high), high)
+        }
+    };
+
+    let a = get(A).unwrap_or(mix_in).min(last);
+    // The mix out comes after every breakdown and drop that was found: found, else sixteen
+    // bars before the end on the grid, else eight bars after the last of them.
+    let latest = [B, D, E, F]
+        .iter()
+        .filter_map(|&cue| get(cue))
+        .max()
+        .unwrap_or(a)
+        .max(a);
+    let c = get(C).filter(|&c| c > latest).unwrap_or_else(|| {
+        let near_end = n.saturating_sub(16) / 8 * 8;
+        if near_end > latest {
+            near_end
+        } else {
+            (latest + 8).min(last).max(latest.min(last))
+        }
+    });
+    let d = get(D)
+        .filter(|&d| d > a && d < c)
+        // (An intro is usually sixteen bars; equally loud places keep the first.)
+        .or_else(|| pick(a + 16, c.saturating_sub(16), true))
+        .or_else(|| pick(a + 8, c.saturating_sub(8), true))
+        .or_else(|| pick(a + 1, c.saturating_sub(1), true))
+        .unwrap_or_else(|| between(a, c));
+    let b = get(B)
+        .filter(|&b| b > a && b < d)
+        .or_else(|| pick(a + 1, d.saturating_sub(4), false))
+        .unwrap_or_else(|| between(a, d));
+    let f = get(F)
+        .filter(|&f| f > d && f < c)
+        .or_else(|| pick(d + 16, c.saturating_sub(8), true))
+        .or_else(|| pick(d + 1, c.saturating_sub(1), true))
+        .unwrap_or_else(|| between(d, c));
+    let e = get(E)
+        .filter(|&e| e > d && e < f)
+        .or_else(|| pick(d + 4, f.saturating_sub(4), false))
+        .unwrap_or_else(|| between(d, f));
+    vec![(A, a), (B, b), (C, c), (D, d), (E, e), (F, f)]
 }
 
 /// The bar of the mix in (see the module): bar 1 if there is sound before the first kick, else
@@ -432,20 +541,33 @@ fn find(bars: &[Bar]) -> Found {
     let first_kick = bars
         .iter()
         .position(|bar| bar.low > -12.0 && bar.pulse > 4.0);
-    let runs = sections(&states, first_kick.unwrap_or(0));
+    // (Counted from the first downbeat, like the mix in.)
+    let runs = sections(&states, 0);
     let found_sections = runs
         .iter()
         .map(|&(s, e, state)| (bars[s].start, bars[e - 1].end, state))
         .collect();
     // The cues as (cue, bar).
     let mut cues: Vec<(usize, usize)> = Vec::new();
-    let Some(first_kick) = first_kick else {
+    if bars.is_empty() {
         return Found {
             cues: Vec::new(),
             sections: found_sections,
         };
+    }
+    // Without a kick the track is counted as starting at its first bar, and every cue is an
+    // estimate (see `complete`).
+    let Some(first_kick) = first_kick else {
+        return Found {
+            cues: complete(bars, Vec::new(), 0)
+                .into_iter()
+                .map(|(cue, bar)| (cue, bars[bar].start))
+                .collect(),
+            sections: found_sections,
+        };
     };
-    cues.push((A, mix_in(&states, first_kick, bars.len())));
+    let a = mix_in(&states, first_kick, bars.len());
+    cues.push((A, a));
 
     let is_drop =
         |run: &(usize, usize, State)| run.2 == State::Full && run.1 - run.0 >= MIN_SECTION;
@@ -494,7 +616,7 @@ fn find(bars: &[Bar]) -> Found {
     if let Some(mix_out) = mix_out(&runs, first_kick) {
         cues.push((C, mix_out));
     }
-    cues.sort_by_key(|&(cue, _)| cue);
+    let cues = complete(bars, cues, a);
     Found {
         cues: cues
             .into_iter()
@@ -527,6 +649,8 @@ mod tests {
                 'F' => bar(0.0, 0.0, 9.0),
                 'K' => bar(-6.0, -10.0, 8.0),
                 'B' => bar(-20.0, -4.0, 0.0),
+                // a breakdown that keeps a rumble bass but drops the kick
+                'R' => bar(-2.0, 0.0, 1.0),
                 _ => unreachable!(),
             };
             bars.extend(std::iter::repeat_n(one, 8));
@@ -540,6 +664,15 @@ mod tests {
 
     fn cues(pattern: &str) -> Vec<(usize, f64)> {
         find(&track(pattern)).cues
+    }
+
+    /// The cues of `found` that are among `wanted` (the ones a test is about; the others are
+    /// estimates).
+    fn only(found: Vec<(usize, f64)>, wanted: &[usize]) -> Vec<(usize, f64)> {
+        found
+            .into_iter()
+            .filter(|(cue, _)| wanted.contains(cue))
+            .collect()
     }
 
     #[test]
@@ -564,7 +697,7 @@ mod tests {
         // beat-only intro, a break, then the first drop
         // (The full mix goes on to the end: the mix out is sixteen bars before it.)
         assert_eq!(
-            cues("KBFFFF"),
+            only(cues("KBFFFF"), &[A, B, C, D]),
             [(A, 0.0), (B, 16.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]
         );
     }
@@ -572,17 +705,67 @@ mod tests {
     #[test]
     fn a_break_before_the_first_kick_is_no_breakdown() {
         // an ambient start, a beat-only intro, then the drop (the mix in is the very start)
-        assert_eq!(cues("BKFFFF"), [(A, 0.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]);
+        assert_eq!(
+            only(cues("BKFFFF"), &[A, C, D]),
+            [(A, 0.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]
+        );
     }
 
     #[test]
     fn a_track_that_is_full_from_the_start_gets_no_drop() {
-        assert_eq!(cues("FFFFFFFF"), [(A, 0.0), (C, 6.0 * 16.0)]);
+        assert_eq!(only(cues("FFFFFFFF"), &[A, C]), [(A, 0.0), (C, 6.0 * 16.0)]);
     }
 
     #[test]
     fn a_build_up_without_a_breakdown_is_a_drop() {
-        assert_eq!(cues("KKFFFF"), [(A, 0.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]);
+        assert_eq!(
+            only(cues("KKFFFF"), &[A, C, D]),
+            [(A, 0.0), (C, 4.0 * 16.0), (D, 2.0 * 16.0)]
+        );
+    }
+
+    #[test]
+    fn every_track_gets_all_six_in_order() {
+        for pattern in [
+            "FFFFFFFF",
+            "KKFFFF",
+            "BBBBBB",
+            "KKFFBBFFBFFKK",
+            "KF",
+            "FFRRFFRRFFKK",
+        ] {
+            let found = cues(pattern);
+            assert_eq!(found.len(), 6, "{pattern}: {found:?}");
+            let at = |cue: usize| found.iter().find(|(c, _)| *c == cue).unwrap().1;
+            let order = [at(A), at(B), at(D), at(E), at(F), at(C)];
+            assert!(
+                order.windows(2).all(|pair| pair[0] <= pair[1]),
+                "{pattern}: {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_breakdown_with_a_rumble_bass_is_found() {
+        // the kick drops out but the bass goes on
+        assert_eq!(
+            only(cues("KKFFRRFF"), &[B, D]),
+            [(B, 4.0 * 16.0), (D, 6.0 * 16.0)]
+        );
+    }
+
+    #[test]
+    fn a_drop_two_bars_off_an_eight_bar_boundary_is_moved_onto_it() {
+        // a breakdown from bar 33 that the smoothing ends two bars late, at bar 51 instead of 49
+        let mut bars = track("KKFFBBFFFF");
+        for bar in &mut bars[48..50] {
+            *bar = Bar {
+                low: -20.0,
+                pulse: 0.0,
+                ..*bar
+            };
+        }
+        assert_eq!(only(find(&bars).cues, &[D]), [(D, 48.0 * 2.0)]);
     }
 
     #[test]
@@ -596,7 +779,10 @@ mod tests {
                 ..*bar
             };
         }
-        assert_eq!(find(&bars).cues, [(A, 0.0), (C, 4.0 * 16.0)]);
+        assert_eq!(
+            only(find(&bars).cues, &[A, B, C]),
+            [(A, 0.0), (B, 16.0), (C, 4.0 * 16.0)]
+        );
     }
 
     /// `track(pattern)` with the first `silent` bars silent.
@@ -640,7 +826,7 @@ mod tests {
     fn an_ending_of_vocals_without_the_kick_is_the_mix_out() {
         // intro, drop, breakdown, drop, then vocals alone to the end
         assert_eq!(
-            cues("KKFFBBFFB"),
+            only(cues("KKFFBBFFB"), &[A, B, C, D]),
             [(A, 0.0), (B, 4.0 * 16.0), (C, 8.0 * 16.0), (D, 6.0 * 16.0)]
         );
     }
@@ -649,7 +835,7 @@ mod tests {
     fn with_the_full_mix_to_the_end_the_mix_out_is_sixteen_bars_before_it() {
         // vocals and bass to the last bar: nothing tells the outro from the drop
         assert_eq!(
-            cues("KKFFFFFF"),
+            only(cues("KKFFFFFF"), &[A, C, D]),
             [(A, 0.0), (C, 6.0 * 16.0), (D, 2.0 * 16.0)]
         );
     }
@@ -662,7 +848,7 @@ mod tests {
             bar.total = -40.0;
         }
         // The last eight bars are silence: the full mix ends eight bars earlier.
-        assert_eq!(find(&bars).cues[1], (C, 5.0 * 16.0));
+        assert_eq!(only(find(&bars).cues, &[C]), [(C, 5.0 * 16.0)]);
     }
 
     #[test]

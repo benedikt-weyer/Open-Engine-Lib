@@ -815,7 +815,8 @@ pub struct DetectedCues {
     pub error: Option<String>,
 }
 
-/// Sets hot cues of tracks from their structure (pads 1 to 6, only empty ones).
+/// Sets hot cues of tracks from their structure (pads 1 to 6: empty ones, and ones an earlier
+/// detection set that were not changed by hand).
 pub async fn detect_cues(
     mut backend: Backend,
     track_ids: Vec<u32>,
@@ -825,6 +826,7 @@ pub async fn detect_cues(
         .detect_cues(DetectCuesRequest {
             track_ids,
             overwrite: false,
+            replace_auto: true,
         })
         .await
         .map_err(describe)?

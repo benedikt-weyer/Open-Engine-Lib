@@ -504,7 +504,7 @@ impl LibraryService for Service {
         check_track_ids(&library, &request.track_ids)?;
         let audio = self.audio()?;
         let origins = Arc::new(origins_of(&library).await?);
-        let overwrite = request.overwrite;
+        let (overwrite, replace_auto) = (request.overwrite, request.replace_auto);
         let tracks = in_parallel(&request.track_ids, move |id| {
             detect_cues_of(
                 Arc::clone(&library),
@@ -512,6 +512,7 @@ impl LibraryService for Service {
                 Arc::clone(&origins),
                 id,
                 overwrite,
+                replace_auto,
             )
         })
         .await?;
@@ -1876,14 +1877,17 @@ async fn detect_tags_of(
     ))
 }
 
-/// Finds the hot cues of one track and writes them to its pads (only empty ones unless
-/// `overwrite`). A track that can't be analysed is an answer with its error.
+/// Finds the hot cues of one track and writes them to its pads: empty ones, with
+/// `replace_auto` the ones an earlier detection set that are still as it set them, with
+/// `overwrite` all of pads 1 to 6. What it writes is recorded as automatic (`AutoCue`). A track
+/// that can't be analysed is an answer with its error.
 async fn detect_cues_of(
     library: Arc<Library>,
     mut audio: crate::audio_client::Client,
     origins: Arc<Origins>,
     id: u32,
     overwrite: bool,
+    replace_auto: bool,
 ) -> Result<api::DetectedCues, Status> {
     let index = id as usize;
     let failed = |error: String| api::DetectedCues {
@@ -1933,27 +1937,39 @@ async fn detect_cues_of(
             color: cue.color,
         })
         .collect();
+    let key = library.tracks[index].origin_key.clone();
     let (written, count) = {
         let library = Arc::clone(&library);
         tokio::task::spawn_blocking(move || {
-            let mut cues = library.cues(index).map_err(EditError::Database)?;
-            let mut written = 0;
-            for cue in &wanted {
-                match cues.iter().position(|have| have.slot == cue.slot) {
-                    Some(at) if overwrite => {
-                        cues[at] = cue.clone();
-                        written += 1;
-                    }
-                    Some(_) => {}
-                    None => {
-                        cues.push(cue.clone());
-                        written += 1;
-                    }
-                }
-            }
+            let recorded = key
+                .as_ref()
+                .map(|key| library.auto_cues(key))
+                .unwrap_or_default();
+            let have = library.cues(index).map_err(EditError::Database)?;
+            let Merged {
+                mut cues,
+                written,
+                automatic: automatic_now,
+            } = merge_cues(have, &wanted, &recorded, overwrite, replace_auto);
+            let mut now = cues.clone();
             if written > 0 {
                 cues.sort_by_key(|cue| cue.slot);
-                library.set_cues(index, &cues)?;
+                now = library.set_cues(index, &cues)?;
+            }
+            // (Positions as the track has them now, after the round trip through samples.)
+            let mut record: Vec<(usize, f64)> = now
+                .iter()
+                .filter(|cue| automatic_now.contains(&cue.slot))
+                .map(|cue| (cue.slot, cue.position_seconds))
+                .collect();
+            record.sort_by_key(|&(slot, _)| slot);
+            record.dedup_by_key(|&mut (slot, _)| slot);
+            let mut before: Vec<(usize, f64)> = recorded.into_iter().collect();
+            before.sort_by_key(|&(slot, _)| slot);
+            if let Some(key) = key.as_ref()
+                && record != before
+            {
+                library.record_auto_cues(key, &record)?;
             }
             Ok::<_, EditError>((written, library.cue_count(index)))
         })
@@ -1977,6 +1993,67 @@ async fn detect_cues_of(
         written,
         cue_count: count,
     })
+}
+
+/// How far (in seconds) a cue may be from where the detection put it and still be its own:
+/// positions go through samples and back.
+const AUTO_CUE_SLACK: f64 = 0.01;
+
+/// A track's cues with the detected ones put in.
+#[derive(Debug, PartialEq)]
+struct Merged {
+    cues: Vec<Cue>,
+    /// How many detected cues were written.
+    written: u32,
+    /// The pads whose cue is the detection's now.
+    automatic: Vec<usize>,
+}
+
+/// Puts the detected cues `wanted` into the track's cues `have`: on empty pads, with
+/// `replace_auto` over cues the detection set and nobody changed (at the place `recorded`
+/// has for their pad; without a record, with the label the detection gives the pad), with
+/// `overwrite` over every cue.
+fn merge_cues(
+    mut have: Vec<Cue>,
+    wanted: &[Cue],
+    recorded: &std::collections::HashMap<usize, f64>,
+    overwrite: bool,
+    replace_auto: bool,
+) -> Merged {
+    let automatic = |cue: &Cue| match recorded.get(&cue.slot) {
+        Some(&at) => (cue.position_seconds - at).abs() < AUTO_CUE_SLACK,
+        None => wanted
+            .iter()
+            .any(|found| found.slot == cue.slot && found.label == cue.label),
+    };
+    let mut automatic_now: Vec<usize> = have
+        .iter()
+        .filter(|cue| recorded.contains_key(&cue.slot) && automatic(cue))
+        .map(|cue| cue.slot)
+        .collect();
+    let mut written = 0;
+    for cue in wanted {
+        match have.iter().position(|set| set.slot == cue.slot) {
+            Some(at) if overwrite || (replace_auto && automatic(&have[at])) => {
+                have[at] = cue.clone();
+                written += 1;
+                automatic_now.push(cue.slot);
+            }
+            Some(_) => {}
+            None => {
+                have.push(cue.clone());
+                written += 1;
+                automatic_now.push(cue.slot);
+            }
+        }
+    }
+    automatic_now.sort_unstable();
+    automatic_now.dedup();
+    Merged {
+        cues: have,
+        written,
+        automatic: automatic_now,
+    }
 }
 
 /// The comment of a track and Open Engine Lib's fields read from it.
@@ -2229,5 +2306,61 @@ fn sync_status(error: SyncError) -> Status {
             Status::failed_precondition(error.to_string())
         }
         SyncError::Failed(_) => Status::internal(error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cue(slot: usize, label: &str, at: f64) -> Cue {
+        Cue {
+            slot,
+            label: label.into(),
+            position_seconds: at,
+            color: 0,
+        }
+    }
+
+    #[test]
+    fn only_the_detections_own_unchanged_cues_are_replaced() {
+        let wanted = [
+            cue(0, "Mix in", 1.0),
+            cue(1, "Breakdown 1", 60.0),
+            cue(2, "Mix out", 300.0),
+            cue(3, "Drop 1", 90.0),
+        ];
+        let have = vec![
+            // detected before and untouched: replaced
+            cue(0, "Mix in", 5.0),
+            // detected before, then moved on the player: kept
+            cue(1, "Breakdown 1", 70.0),
+            // set by hand: kept
+            cue(2, "Cue 3", 280.0),
+            // from before the record, with the detection's label: replaced
+            cue(3, "Drop 1", 95.0),
+        ];
+        let recorded = std::collections::HashMap::from([(0, 5.0), (1, 64.0)]);
+
+        let merged = merge_cues(have.clone(), &wanted, &recorded, false, true);
+        assert_eq!(
+            merged.cues,
+            [
+                cue(0, "Mix in", 1.0),
+                cue(1, "Breakdown 1", 70.0),
+                cue(2, "Cue 3", 280.0),
+                cue(3, "Drop 1", 90.0),
+            ]
+        );
+        assert_eq!((merged.written, merged.automatic), (2, vec![0, 3]));
+
+        // Without replace_auto only empty pads; with overwrite everything.
+        assert_eq!(
+            merge_cues(have.clone(), &wanted, &recorded, false, false).written,
+            0
+        );
+        let all = merge_cues(have, &wanted, &recorded, true, false);
+        assert_eq!(all.cues, wanted);
+        assert_eq!(all.automatic, vec![0, 1, 2, 3]);
     }
 }
