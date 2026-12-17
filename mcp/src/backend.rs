@@ -16,6 +16,7 @@ use open_engine_api::v1::GetInfoRequest;
 use open_engine_api::v1::backend_service_client::BackendServiceClient;
 use open_engine_api::v1::library_service_client::LibraryServiceClient;
 use open_engine_api::v1::playback_service_client::PlaybackServiceClient;
+use open_engine_api::v1::stage_linq_service_client::StageLinqServiceClient;
 use open_engine_api::{API_VERSION, AUTHORIZATION, LIBRARY_SLOT, LISTENING_PREFIX, TOKEN_ENV};
 use tonic::metadata::{Ascii, MetadataValue};
 use tonic::service::Interceptor;
@@ -92,6 +93,11 @@ impl Backend {
         LibraryServiceClient::with_interceptor(self.channel.clone(), self.token(library))
             .max_decoding_message_size(MAX_MESSAGE_SIZE)
             .max_encoding_message_size(MAX_MESSAGE_SIZE)
+    }
+
+    /// The service that follows a DJ unit on the network.
+    pub fn stage_linq(&self) -> StageLinqServiceClient<Connection> {
+        StageLinqServiceClient::with_interceptor(self.channel.clone(), self.token(None))
     }
 
     pub fn playback(&self, library: Option<u64>) -> PlaybackServiceClient<Connection> {

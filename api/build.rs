@@ -1,11 +1,12 @@
 use std::path::PathBuf;
 
-const PROTOS: [&str; 5] = [
+const PROTOS: [&str; 6] = [
     "openenginelib/v1/audio.proto",
     "openenginelib/v1/backend.proto",
     "openenginelib/v1/controller.proto",
     "openenginelib/v1/library.proto",
     "openenginelib/v1/playback.proto",
+    "openenginelib/v1/stagelinq.proto",
 ];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

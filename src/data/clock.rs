@@ -22,6 +22,9 @@ pub struct Clock {
     position: f64,
     at: Instant,
     running: bool,
+    /// How many seconds of the track pass in a second while running: 1 for the app's player,
+    /// a DJ unit's deck plays faster or slower with its pitch.
+    rate: f64,
 }
 
 impl Clock {
@@ -30,13 +33,14 @@ impl Clock {
             position: 0.0,
             at: now,
             running: false,
+            rate: 1.0,
         }
     }
 
     /// Seconds into the track at `now`, at most `duration`.
     pub fn position(&self, now: Instant, duration: f64) -> f64 {
         let moved = if self.running {
-            now.saturating_duration_since(self.at).as_secs_f64()
+            now.saturating_duration_since(self.at).as_secs_f64() * self.rate
         } else {
             0.0
         };
@@ -56,6 +60,11 @@ impl Clock {
 
     /// Takes the backend's report: `reported` seconds into the track, playing or not.
     pub fn report(&mut self, reported: f64, running: bool, now: Instant) {
+        self.report_at_rate(reported, running, 1.0, now);
+    }
+
+    /// The same, for a track that plays at `rate` (seconds of the track per second).
+    pub fn report_at_rate(&mut self, reported: f64, running: bool, rate: f64, now: Instant) {
         let estimate = self.position(now, f64::INFINITY);
         let smooth = running && self.running && (reported - estimate).abs() <= SNAP_AFTER;
         self.position = if smooth {
@@ -65,6 +74,11 @@ impl Clock {
         };
         self.at = now;
         self.running = running;
+        self.rate = if rate.is_finite() && rate > 0.0 {
+            rate
+        } else {
+            1.0
+        };
     }
 }
 
@@ -146,6 +160,17 @@ mod tests {
         assert_eq!(clock.position(after(start, 2.0), 300.0), 96.0);
         clock.report(96.0, true, after(start, 2.0));
         assert_eq!(clock.position(after(start, 2.0), 300.0), 96.0);
+    }
+
+    #[test]
+    fn runs_at_the_rate_the_track_plays_at() {
+        let start = Instant::now();
+        let mut clock = Clock::new(start);
+        clock.report_at_rate(10.0, true, 1.08, start);
+        assert!((clock.position(after(start, 1.0), 300.0) - 11.08).abs() < 1e-9);
+        // A rate that makes no sense is taken as 1.
+        clock.report_at_rate(10.0, true, f64::NAN, start);
+        assert!((clock.position(after(start, 1.0), 300.0) - 11.0).abs() < 1e-9);
     }
 
     #[test]

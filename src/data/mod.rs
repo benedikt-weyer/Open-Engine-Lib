@@ -13,6 +13,7 @@ pub(crate) mod config;
 pub(crate) mod controller;
 pub(crate) mod covers;
 pub(crate) mod cues;
+pub(crate) mod dj_unit;
 pub(crate) mod drives;
 pub(crate) mod i18n;
 pub(crate) mod local_folders;

@@ -18,6 +18,7 @@ use open_engine_api::v1::backend_service_client::BackendServiceClient;
 use open_engine_api::v1::controller_service_client::ControllerServiceClient;
 use open_engine_api::v1::library_service_client::LibraryServiceClient;
 use open_engine_api::v1::playback_service_client::PlaybackServiceClient;
+use open_engine_api::v1::stage_linq_service_client::StageLinqServiceClient;
 use open_engine_api::v1::{
     AnalysisOrigin as AnalysisOriginState, AnalyzeTrackRequest, AnalyzeTrackResponse,
     BeginScratchRequest, CancelLearnRequest, ClearBindingRequest, CloseLibraryRequest,
@@ -114,6 +115,7 @@ pub struct Backend {
     library: LibraryServiceClient<Connection>,
     playback: PlaybackServiceClient<Connection>,
     controller: ControllerServiceClient<Connection>,
+    stage_linq: StageLinqServiceClient<Connection>,
 }
 
 impl Backend {
@@ -124,6 +126,7 @@ impl Backend {
             playback: PlaybackServiceClient::with_interceptor(channel.clone(), token.clone())
                 .max_decoding_message_size(MAX_MESSAGE_SIZE),
             controller: ControllerServiceClient::with_interceptor(channel.clone(), token.clone()),
+            stage_linq: StageLinqServiceClient::with_interceptor(channel.clone(), token.clone()),
             _process: process,
             channel,
             token,
@@ -1499,5 +1502,71 @@ pub async fn delete_profile(mut backend: Backend, name: String) -> Result<Contro
         .delete_profile(DeleteProfileRequest { name })
         .await
         .map(|response| response.into_inner())
+        .map_err(describe)
+}
+
+/// The DJ unit followed over StageLinQ, as the backend reports it: now, and again whenever it
+/// changes. Ends with an error when the backend stops answering.
+pub fn watch_dj_unit(
+    mut backend: Backend,
+) -> impl iced::futures::Stream<Item = Result<open_engine_api::v1::StageLinqState, String>> {
+    use iced::futures::SinkExt;
+    iced::stream::channel(8, async move |mut output| {
+        let mut states = match backend
+            .stage_linq
+            .watch(open_engine_api::v1::WatchStageLinqRequest {})
+            .await
+        {
+            Ok(response) => response.into_inner(),
+            Err(status) => {
+                let _ = output.send(Err(describe(status))).await;
+                return;
+            }
+        };
+        loop {
+            let next = match states.message().await {
+                Ok(Some(state)) => Ok(state),
+                Ok(None) => Err("the backend stopped reporting the DJ unit".to_owned()),
+                Err(status) => Err(describe(status)),
+            };
+            let failed = next.is_err();
+            if output.send(next).await.is_err() || failed {
+                return;
+            }
+        }
+    })
+}
+
+/// Has the backend start or stop following a DJ unit.
+pub async fn set_dj_unit_followed(
+    mut backend: Backend,
+    enabled: bool,
+) -> Result<open_engine_api::v1::StageLinqState, String> {
+    backend
+        .stage_linq
+        .set_enabled(open_engine_api::v1::SetStageLinqEnabledRequest { enabled })
+        .await
+        .map(|response| response.into_inner())
+        .map_err(describe)
+}
+
+/// The tracks of the library whose files are at `paths` (as a DJ unit names them within its
+/// drive): each path with its track id, `None` for a path no track has.
+pub async fn find_tracks_by_path(
+    mut backend: Backend,
+    paths: Vec<String>,
+) -> Result<Vec<(String, Option<u32>)>, String> {
+    backend
+        .library
+        .find_tracks_by_path(open_engine_api::v1::FindTracksByPathRequest { paths })
+        .await
+        .map(|response| {
+            response
+                .into_inner()
+                .tracks
+                .into_iter()
+                .map(|found| (found.path, found.track_id))
+                .collect()
+        })
         .map_err(describe)
 }

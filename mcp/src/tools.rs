@@ -25,6 +25,8 @@ use tonic::{Code, Status};
 
 use crate::backend::{self, Backend, Connection};
 
+mod dj_unit;
+
 /// The most tracks one answer lists.
 const MAX_LIMIT: usize = 500;
 /// How many entries of a list of changes an answer shows.
@@ -136,6 +138,9 @@ impl Session {
             "toggle_pause" => self.playback_command(args, Command::TogglePause).await,
             "stop_playback" => self.playback_command(args, Command::Stop).await,
             "playback_status" => self.playback_command(args, Command::Status).await,
+            "connect_dj_unit" => self.connect_dj_unit(args).await,
+            "dj_unit_status" => self.dj_unit_status(args).await,
+            "disconnect_dj_unit" => self.disconnect_dj_unit(args).await,
             _ => Err(format!("unknown tool: {name}").into()),
         }
     }
@@ -1768,6 +1773,36 @@ pub fn definitions() -> Vec<Value> {
         },
     });
     let tools = vec![
+        Tool {
+            name: "connect_dj_unit",
+            title: "Connect to a DJ unit",
+            description: "Starts following a Denon DJ / Engine DJ unit on the network (an SC LIVE 4, a Prime player) over StageLinQ: the first one that announces itself, and the next one when it goes away. Waits a few seconds for it and answers what dj_unit_status does. Only follows: what the unit does can be read, nothing on it can be changed.",
+            properties: json!({}),
+            required: &[],
+            read_only: true,
+            destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "dj_unit_status",
+            title: "DJ unit status",
+            description: "What the followed DJ unit's decks do: for each, whether a track is loaded, its title, artist and file on the unit's drive, whether it plays, the tempo, the playhead, the length, the channel fader and whether it is the tempo master, and the track of the open library that has the same file (library_track, with its id), if a library is open. Call connect_dj_unit first.",
+            properties: json!({}),
+            required: &[],
+            read_only: true,
+            destructive: false,
+            library: true,
+        },
+        Tool {
+            name: "disconnect_dj_unit",
+            title: "Disconnect from the DJ unit",
+            description: "Stops following the DJ unit.",
+            properties: json!({}),
+            required: &[],
+            read_only: true,
+            destructive: false,
+            library: false,
+        },
         Tool {
             name: "list_recent_libraries",
             title: "Recent libraries",

@@ -182,7 +182,7 @@ impl From<rusqlite::Error> for OpenError {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Track {
     /// The track's id in the Engine database.
     pub db_id: i64,

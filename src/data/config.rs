@@ -72,6 +72,52 @@ pub enum WaveformColors {
     Spectrum,
 }
 
+/// What one of the waveforms shows: the track in the app's own player, or a deck of the DJ
+/// unit followed over StageLinQ (see `Config::follow_unit`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WaveformSource {
+    #[default]
+    Player,
+    Deck1,
+    Deck2,
+    Deck3,
+    Deck4,
+}
+
+impl WaveformSource {
+    pub const ALL: [WaveformSource; 5] = [
+        WaveformSource::Player,
+        WaveformSource::Deck1,
+        WaveformSource::Deck2,
+        WaveformSource::Deck3,
+        WaveformSource::Deck4,
+    ];
+
+    /// The deck of the unit, 1 to 4; `None` for the app's player.
+    pub fn deck(self) -> Option<u8> {
+        match self {
+            WaveformSource::Player => None,
+            WaveformSource::Deck1 => Some(1),
+            WaveformSource::Deck2 => Some(2),
+            WaveformSource::Deck3 => Some(3),
+            WaveformSource::Deck4 => Some(4),
+        }
+    }
+}
+
+/// The most waveforms shown at the same time.
+pub const MAX_WAVEFORMS: usize = 4;
+
+/// What the waveforms show when nothing was chosen: the app's player first, then the unit's
+/// decks.
+pub const DEFAULT_WAVEFORM_SOURCES: [WaveformSource; MAX_WAVEFORMS] = [
+    WaveformSource::Player,
+    WaveformSource::Deck1,
+    WaveformSource::Deck2,
+    WaveformSource::Deck3,
+];
+
 impl WaveformColors {
     pub const ALL: [WaveformColors; 4] = [
         WaveformColors::Mono,
@@ -137,6 +183,13 @@ pub struct Config {
     pub restore_position: bool,
     /// Listen to DJ controllers (anything that sends MIDI) to control the player.
     pub controller_enabled: bool,
+    /// "Control software from controller": follow a DJ unit on the network over StageLinQ
+    /// (an SC LIVE 4 in standalone mode), so its decks can be shown in the waveforms.
+    pub follow_unit: bool,
+    /// How many waveforms are shown, one above the other: 1 to `MAX_WAVEFORMS`.
+    pub waveform_count: usize,
+    /// What each of the waveforms shows (only the first `waveform_count` are shown).
+    pub waveform_sources: [WaveformSource; MAX_WAVEFORMS],
     /// The key of Engine's stems files, as the user wrote it (32 hexadecimal digits): Open
     /// Engine Lib does not come with it. Empty for none.
     pub stems_key: String,
@@ -175,6 +228,7 @@ impl Config {
             self.waveform_low_mid_hz = WAVEFORM_LOW_MID_HZ;
             self.waveform_mid_high_hz = WAVEFORM_MID_HIGH_HZ;
         }
+        self.waveform_count = self.waveform_count.clamp(1, MAX_WAVEFORMS);
         self.waveform_delay_ms = self
             .waveform_delay_ms
             .clamp(-WAVEFORM_DELAY_MAX_MS, WAVEFORM_DELAY_MAX_MS);
@@ -207,6 +261,9 @@ impl Default for Config {
             reopen_library: true,
             restore_position: true,
             controller_enabled: true,
+            follow_unit: false,
+            waveform_count: 1,
+            waveform_sources: DEFAULT_WAVEFORM_SOURCES,
             stems_key: String::new(),
         }
     }
@@ -241,6 +298,13 @@ struct Layer {
     #[serde(skip_serializing_if = "Option::is_none")]
     controller_enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    follow_unit: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waveform_count: Option<usize>,
+    /// In the order of the waveforms; missing ones keep their default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waveform_sources: Option<Vec<WaveformSource>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     stems_key: Option<String>,
 }
 
@@ -263,6 +327,9 @@ impl Layer {
             reopen_library,
             restore_position,
             controller_enabled,
+            follow_unit,
+            waveform_count,
+            waveform_sources,
             stems_key
         );
     }
@@ -303,6 +370,17 @@ impl Layer {
         }
         if let Some(controller_enabled) = self.controller_enabled {
             config.controller_enabled = controller_enabled;
+        }
+        if let Some(follow_unit) = self.follow_unit {
+            config.follow_unit = follow_unit;
+        }
+        if let Some(count) = self.waveform_count {
+            config.waveform_count = count;
+        }
+        if let Some(sources) = &self.waveform_sources {
+            for (slot, source) in config.waveform_sources.iter_mut().zip(sources) {
+                *slot = *source;
+            }
         }
         if let Some(stems_key) = &self.stems_key {
             config.stems_key = stems_key.clone();
@@ -672,6 +750,26 @@ impl ConfigStore {
         self.edit(|layer| layer.controller_enabled = Some(enabled))
     }
 
+    /// Turns following a DJ unit over StageLinQ on or off.
+    pub fn set_follow_unit(&mut self, follow: bool) -> io::Result<()> {
+        self.edit(|layer| layer.follow_unit = Some(follow))
+    }
+
+    /// Sets how many waveforms are shown (1 to `MAX_WAVEFORMS`).
+    pub fn set_waveform_count(&mut self, count: usize) -> io::Result<()> {
+        let count = count.clamp(1, MAX_WAVEFORMS);
+        self.edit(|layer| layer.waveform_count = Some(count))
+    }
+
+    /// Sets what the waveform `slot` (0 to `MAX_WAVEFORMS - 1`) shows.
+    pub fn set_waveform_source(&mut self, slot: usize, source: WaveformSource) -> io::Result<()> {
+        let mut sources = self.effective().waveform_sources;
+        if let Some(entry) = sources.get_mut(slot) {
+            *entry = source;
+        }
+        self.edit(|layer| layer.waveform_sources = Some(sources.to_vec()))
+    }
+
     pub fn set_restore_position(&mut self, restore: bool) -> io::Result<()> {
         self.edit(|layer| layer.restore_position = Some(restore))
     }
@@ -966,6 +1064,50 @@ mod tests {
         let broken = ConfigStore::load(dir.locations());
         assert_eq!(broken.effective().waveform_colors, WaveformColors::Stacked);
         assert!(!broken.warnings.is_empty());
+    }
+
+    #[test]
+    fn following_a_unit_and_the_waveforms_shown_are_saved_choices() {
+        let dir = TempDir::new();
+        let mut store = ConfigStore::load(dir.locations());
+        let config = store.effective();
+        assert!(!config.follow_unit, "off until asked for");
+        assert_eq!(config.waveform_count, 1);
+        assert_eq!(config.waveform_sources, DEFAULT_WAVEFORM_SOURCES);
+
+        store.set_follow_unit(true).unwrap();
+        store.set_waveform_count(3).unwrap();
+        store.set_waveform_source(0, WaveformSource::Deck2).unwrap();
+        store
+            .set_waveform_source(2, WaveformSource::Player)
+            .unwrap();
+        let reloaded = ConfigStore::load(dir.locations()).effective();
+        assert!(reloaded.follow_unit);
+        assert_eq!(reloaded.waveform_count, 3);
+        assert_eq!(
+            reloaded.waveform_sources,
+            [
+                WaveformSource::Deck2,
+                WaveformSource::Deck1,
+                WaveformSource::Player,
+                WaveformSource::Deck3
+            ]
+        );
+        let written = fs::read_to_string(dir.user_profile()).unwrap();
+        assert!(written.contains("\"deck2\""), "{written}");
+
+        // Out of range is brought into range, a short list keeps the defaults of the rest.
+        store.set_waveform_count(9).unwrap();
+        assert_eq!(store.effective().waveform_count, MAX_WAVEFORMS);
+        fs::write(
+            dir.user_profile(),
+            "waveform_count = 0\nwaveform_sources = [\"deck4\"]\n",
+        )
+        .unwrap();
+        let config = ConfigStore::load(dir.locations()).effective();
+        assert_eq!(config.waveform_count, 1);
+        assert_eq!(config.waveform_sources[0], WaveformSource::Deck4);
+        assert_eq!(config.waveform_sources[1], WaveformSource::Deck1);
     }
 
     #[test]

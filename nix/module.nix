@@ -148,6 +148,37 @@ in
         '';
       };
 
+      follow_unit = lib.mkOption {
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
+        example = true;
+        description = ''
+          "Control software from controller": follow a Denon DJ / Engine DJ unit on the
+          network (an SC LIVE 4 in standalone mode, a Prime player) over StageLinQ, so the
+          tracks on its decks can be shown in the waveforms. The unit has to be reachable
+          and UDP port 51337 open in the firewall. Unset means no.
+        '';
+      };
+
+      waveform_count = lib.mkOption {
+        type = lib.types.nullOr (lib.types.ints.between 1 4);
+        default = null;
+        example = 2;
+        description = "How many waveforms are shown, one above the other. Unset means 1.";
+      };
+
+      waveform_sources = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.listOf (lib.types.enum [ "player" "deck1" "deck2" "deck3" "deck4" ])
+        );
+        default = null;
+        example = [ "deck1" "deck2" ];
+        description = ''
+          What each waveform shows, in order: the app's own player or a deck of the followed
+          DJ unit. Unset (or a shorter list) means player, deck1, deck2, deck3.
+        '';
+      };
+
       stems_key = lib.mkOption {
         type = lib.types.nullOr (lib.types.strMatching "[0-9a-fA-F: -]+");
         default = null;

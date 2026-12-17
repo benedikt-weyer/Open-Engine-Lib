@@ -5,8 +5,9 @@ use std::sync::Arc;
 
 /// How many columns the whole-track overview is made of, whatever the track's length.
 pub const OVERVIEW_COLUMNS: usize = 1200;
-/// How many waveforms are kept: the track playing and a few it was switched from.
-const MAX_KEPT: usize = 6;
+/// How many waveforms are kept: the tracks shown (the one playing and up to four on the decks
+/// of a DJ unit) and a few they were switched from.
+const MAX_KEPT: usize = 10;
 /// More beats than any window shows; guards against a broken grid.
 const MAX_BEATS: usize = 4000;
 

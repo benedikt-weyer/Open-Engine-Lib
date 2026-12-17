@@ -31,6 +31,7 @@ use crate::track_analysis::Found;
 use crate::track_tags::{self, SetPosition, TagEdit};
 
 mod controller;
+mod dj_unit;
 
 /// Tracks per message of `ListTracks`, to stay well below gRPC's message size limit.
 const TRACKS_PER_BATCH: usize = 500;
@@ -57,6 +58,8 @@ struct Shared {
     /// The DJ controller, and the task that listens to it while it is turned on.
     controller: Controller,
     listener: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// The DJ unit followed over StageLinQ, while that is on.
+    dj_unit: crate::dj_unit::DjUnit,
 }
 
 #[derive(Clone)]
@@ -74,6 +77,7 @@ impl Service {
             jobs: Progress::default(),
             controller,
             listener: Mutex::new(None),
+            dj_unit: crate::dj_unit::DjUnit::default(),
         }))
     }
 
@@ -1118,6 +1122,16 @@ impl LibraryService for Service {
             data: art.data,
             mime_type: art.mime_type.to_owned(),
         }))
+    }
+
+    async fn find_tracks_by_path(
+        &self,
+        request: Request<api::FindTracksByPathRequest>,
+    ) -> Result<Response<api::FindTracksByPathResponse>, Status> {
+        let paths = request.into_inner().paths;
+        Service::find_tracks_by_path(self, paths)
+            .await
+            .map(Response::new)
     }
 
     async fn get_waveform(

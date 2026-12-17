@@ -3,6 +3,7 @@
 
 pub(super) mod controller;
 pub(super) mod cues;
+pub(super) mod dj_unit;
 pub(super) mod import;
 pub(super) mod library;
 pub(super) mod library_sync;

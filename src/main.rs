@@ -12,13 +12,15 @@ use backend::{Backend, Control, WaveformSettings};
 use browser::{Browser, Change, SortKey, Source};
 use clock::Clock;
 use columns::{Column, ColumnStore};
-use config::{ConfigStore, Language, Locations, ThemeMode, WaveformBand, WaveformColors};
+use config::{
+    ConfigStore, Language, Locations, ThemeMode, WaveformBand, WaveformColors, WaveformSource,
+};
 use controller::Controller;
 use covers::Covers;
 use cues::{Cue, TrackCues};
 use data::{
-    analysis_queue, backend, clock, colors, columns, config, controller, covers, cues, drives,
-    i18n, local_folders, loops, model, mpris, reachable, recent, session, waveform,
+    analysis_queue, backend, clock, colors, columns, config, controller, covers, cues, dj_unit,
+    drives, i18n, local_folders, loops, model, mpris, reachable, recent, session, waveform,
 };
 use drives::Drive;
 use i18n::fill;
@@ -39,10 +41,10 @@ use repair_view::Stage as RepairStage;
 use session::{Session, SessionStore};
 use sync_view::Stage as SyncStage;
 use views::{
-    browser, cue_bar, cue_editor, deck, error_text, folder_menu, genre_dialog, import_view,
-    library_sync_view, loop_bar, loop_editor, menubar, navbar, origin_prefix_dialog, player_bar,
-    playlist_dialog, playlist_drag, playlist_menu, progress_view, repair_view, right_click,
-    settings, sidebar, smart_editor, sync_view, tabs, tags_dialog, toast, track_menu,
+    browser, cue_bar, cue_editor, deck, deck_stack, error_text, folder_menu, genre_dialog,
+    import_view, library_sync_view, loop_bar, loop_editor, menubar, navbar, origin_prefix_dialog,
+    player_bar, playlist_dialog, playlist_drag, playlist_menu, progress_view, repair_view,
+    right_click, settings, sidebar, smart_editor, sync_view, tabs, tags_dialog, toast, track_menu,
 };
 use waveform::{Waveform, Waveforms};
 
@@ -50,6 +52,9 @@ use waveform::{Waveform, Waveforms};
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
 /// How often the player is asked where it is while the jog wheel scratches.
 const SCRATCH_POLL_INTERVAL: Duration = Duration::from_millis(25);
+/// While a DJ unit is followed, how often what the waveforms show of its decks is fetched (if
+/// it was not: another library may have been opened, which knows the tracks by other ids).
+const DJ_UNIT_REFRESH: Duration = Duration::from_secs(1);
 /// How long after a library opens to wait with scrolling its track list to the right place.
 const REVEAL_DELAY: Duration = Duration::from_millis(150);
 /// How often to look for USB drives that were plugged in or removed.
@@ -269,6 +274,8 @@ struct State {
     columns_menu: bool,
     /// The DJ controller: what its controls do, what is connected, what it said last.
     controller: Controller,
+    /// The DJ unit followed over StageLinQ: its decks, and their tracks in the shown library.
+    dj_unit: dj_unit::DjUnit,
     /// How to tell the desktop what plays (MPRIS), once the service is up, and what it was
     /// last told, to tell it again only when that changed.
     mpris: Option<mpris::Handle>,
@@ -288,6 +295,20 @@ pub enum Message {
     /// What the backend reports of the DJ controller (or why it can't): it listens to the
     /// controller, learns what its controls do and does it. This is only for showing it.
     ControllerState(Result<ControllerState, String>),
+    /// What the backend reports of the DJ unit it follows over StageLinQ (or why it can't).
+    DjUnitState(Result<open_engine_api::v1::StageLinqState, String>),
+    /// The tracks of the library with this id found for the decks' files asked about: each
+    /// file with its track id, if the library has it.
+    DjUnitTracksFound(u64, Vec<String>, Result<Vec<(String, Option<u32>)>, String>),
+    /// Now and then while a unit is followed: fetch what the waveforms show of its decks
+    /// (another library may have been opened since).
+    DjUnitTick,
+    /// "Control software from controller": follow a DJ unit on the network, or stop.
+    FollowUnitToggled(bool),
+    /// Show this many waveforms, one above the other.
+    WaveformCountSelected(usize),
+    /// The waveform at this place (0 the top one) shows this.
+    WaveformSourceSelected(usize, WaveformSource),
     /// The next control pressed on the controller is to be bound to this action.
     ControllerLearn(ControllerAction),
     ControllerLearnCancel,
@@ -782,6 +803,7 @@ impl State {
             resize: None,
             columns_menu: false,
             controller: Controller::default(),
+            dj_unit: dj_unit::DjUnit::default(),
             mpris: None,
             mpris_told: None,
         };
@@ -894,8 +916,14 @@ impl State {
         } else {
             Subscription::none()
         };
+        let dj_unit = if self.config.effective().follow_unit {
+            iced::time::every(DJ_UNIT_REFRESH).map(|_| Message::DjUnitTick)
+        } else {
+            Subscription::none()
+        };
         Subscription::batch([
             mpris::subscription().map(Message::Mpris),
+            dj_unit,
             unsaved,
             poll,
             resizing,
@@ -937,6 +965,7 @@ impl State {
         self.covers.clear();
         self.reachable.clear();
         self.waveforms.clear();
+        self.dj_unit.forget_tracks();
         self.cues.clear();
         self.loops.clear();
         self.sync = None;
@@ -1264,10 +1293,12 @@ impl State {
         self.gain_draft = None;
         self.delay_draft = None;
         self.waveforms.clear();
+        // (The new profile may follow a DJ unit or not, and show other waveforms.)
+        let unit = Task::batch([self.tell_follow_unit(), self.refresh_decks()]);
         if self.stems.on {
-            self.send_stems()
+            Task::batch([unit, self.send_stems()])
         } else {
-            Task::none()
+            unit
         }
     }
 
@@ -1580,15 +1611,9 @@ impl State {
     /// Asks the backend for the waveform of the track in the player, if it has not been
     /// asked for yet.
     fn fetch_waveform(&mut self) -> Task<Message> {
-        let (Some(backend), false, Some(id)) =
-            (self.backend(), self.is_stopped(), self.status.track_id)
-        else {
+        let Some(backend) = self.backend() else {
             return Task::none();
         };
-        if !self.waveforms.claim(id) {
-            return Task::none();
-        }
-        let generation = self.waveforms.generation();
         // Where the bands meet and how much each is amplified are settings.
         let config = self.config.effective();
         let settings = WaveformSettings {
@@ -1596,9 +1621,33 @@ impl State {
             mid_high_hz: config.waveform_mid_high_hz,
             gains: WaveformBand::ALL.map(|band| config.waveform_gain(band)),
         };
-        Task::perform(backend::waveform(backend, id, settings), move |result| {
-            Message::WaveformLoaded(generation, id, result)
-        })
+        let generation = self.waveforms.generation();
+        let tasks: Vec<Task<Message>> = self
+            .shown_track_ids()
+            .into_iter()
+            .filter(|id| self.waveforms.claim(*id))
+            .map(|id| {
+                Task::perform(
+                    backend::waveform(backend.clone(), id, settings),
+                    move |result| Message::WaveformLoaded(generation, id, result),
+                )
+            })
+            .collect();
+        Task::batch(tasks)
+    }
+
+    /// The tracks whose waveforms are shown: the one in the player, then those on the decks of
+    /// the DJ unit that a waveform shows.
+    fn shown_track_ids(&self) -> Vec<u32> {
+        let mut ids: Vec<u32> = self.playing_id().into_iter().collect();
+        for deck in self.shown_decks() {
+            if let Some(id) = self.deck_track_id(deck)
+                && !ids.contains(&id)
+            {
+                ids.push(id);
+            }
+        }
+        ids
     }
 
     /// The id of the track in the player.
@@ -1645,18 +1694,24 @@ impl State {
     /// Asks the backend for the saved loops of the track in the player, if it has not been
     /// asked for yet.
     fn fetch_loops(&mut self) -> Task<Message> {
-        let (Some(backend), Some(id)) = (self.backend(), self.playing_id()) else {
+        let Some(backend) = self.backend() else {
             return Task::none();
         };
-        if !matches!(&self.library, LibraryState::Open(browser) if browser.library.is_engine())
-            || !self.loops.claim(id)
-        {
+        if !matches!(&self.library, LibraryState::Open(browser) if browser.library.is_engine()) {
             return Task::none();
         }
         let generation = self.loops.generation();
-        Task::perform(backend::loops(backend, id), move |result| {
-            Message::LoopsLoaded(generation, id, result)
-        })
+        let tasks: Vec<Task<Message>> = self
+            .shown_track_ids()
+            .into_iter()
+            .filter(|id| self.loops.claim(*id))
+            .map(|id| {
+                Task::perform(backend::loops(backend.clone(), id), move |result| {
+                    Message::LoopsLoaded(generation, id, result)
+                })
+            })
+            .collect();
+        Task::batch(tasks)
     }
 
     /// Asks the backend to make `loops` the saved loops of `track`.
@@ -1678,18 +1733,24 @@ impl State {
     /// Asks the backend for the cues of the track in the player, if it has not been asked
     /// for yet.
     fn fetch_cues(&mut self) -> Task<Message> {
-        let (Some(backend), Some(id)) = (self.backend(), self.playing_id()) else {
+        let Some(backend) = self.backend() else {
             return Task::none();
         };
-        if !matches!(&self.library, LibraryState::Open(browser) if browser.library.is_engine())
-            || !self.cues.claim(id)
-        {
+        if !matches!(&self.library, LibraryState::Open(browser) if browser.library.is_engine()) {
             return Task::none();
         }
         let generation = self.cues.generation();
-        Task::perform(backend::cues(backend, id), move |result| {
-            Message::CuesLoaded(generation, id, result)
-        })
+        let tasks: Vec<Task<Message>> = self
+            .shown_track_ids()
+            .into_iter()
+            .filter(|id| self.cues.claim(*id))
+            .map(|id| {
+                Task::perform(backend::cues(backend.clone(), id), move |result| {
+                    Message::CuesLoaded(generation, id, result)
+                })
+            })
+            .collect();
+        Task::batch(tasks)
     }
 
     /// Asks the backend to make `cues` the cues of `track`.
@@ -1835,6 +1896,12 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::ControllerProfileRename
         | Message::ControllerProfileSelected(..)
         | Message::ControllerState(..) => handlers::controller::handle(state, message),
+        Message::DjUnitState(..)
+        | Message::DjUnitTracksFound(..)
+        | Message::DjUnitTick
+        | Message::FollowUnitToggled(..)
+        | Message::WaveformCountSelected(..)
+        | Message::WaveformSourceSelected(..) => handlers::dj_unit::handle(state, message),
         Message::OriginPrefixApplied(..)
         | Message::OriginPrefixApply
         | Message::OriginPrefixBrowse
@@ -2050,7 +2117,14 @@ fn view_page(state: &State) -> Element<'_, Message> {
             state.delay_draft,
             state.stems_key_draft.as_deref(),
             &state.new_profile_name,
-            &state.controller,
+            settings::Devices {
+                controller: &state.controller,
+                unit_status: state
+                    .config
+                    .effective()
+                    .follow_unit
+                    .then(|| deck_stack::unit_status(state, language)),
+            },
         ),
     };
 
@@ -2425,34 +2499,20 @@ fn open_library<'a>(
             position: state.status.position_ms as f32 / 1000.0,
             paused: state.status.state() == PlaybackState::Paused,
         });
-    // The waveform of the track in the player, with the playhead where the player is.
-    let colors = state.config.effective().waveform_colors;
+    // The waveforms: the track in the player and the decks of the DJ unit, as chosen.
     let known_cues = now.as_ref().and_then(|now| state.cues.get(now.track.id));
     let cues_known = known_cues.is_some();
     let track_cues = known_cues.unwrap_or_default();
     let known_loops = now.as_ref().and_then(|now| state.loops.get(now.track.id));
     let loops_known = known_loops.is_some();
     let track_loops = known_loops.unwrap_or_default();
-    let deck = now.as_ref().map(|now| {
-        deck::view(
-            state.waveforms.display(now.track.id),
-            deck::Marks {
-                cues: track_cues,
-                loops: track_loops,
-            },
-            // Trailing the player by the set delay, to line up with what is heard (a scratch
-            // is heard as it is moved).
-            if state.scratch.is_some() || state.status.scratching {
-                state.clock
-            } else {
-                state
-                    .clock
-                    .delayed(f64::from(state.config.effective().waveform_delay_ms) / 1000.0)
-            },
-            colors,
-            language,
-        )
-    });
+    let decks = deck_stack::view(state, &browser.library, now.as_ref(), language);
+    // The pads change the cues and loops of the track in the player, so they are there when
+    // one of the waveforms shows it.
+    let player_shown = now.is_some() && {
+        let config = state.config.effective();
+        config.waveform_sources[..config.waveform_count].contains(&WaveformSource::Player)
+    };
     let track_has_stems = now.as_ref().is_some_and(|now| browser.has_stems(now.track));
     let bar = player_bar::view(
         language,
@@ -2495,8 +2555,8 @@ fn open_library<'a>(
     .spacing(10)
     .width(Fill)
     .height(Fill);
-    if let Some(deck) = deck {
-        page = page.push(deck);
+    page = page.push(decks);
+    if player_shown {
         // (Once the backend has said what the track's cues are.)
         if cues_known {
             page = page.push(cue_bar::view(track_cues, state.cues_busy, language));
@@ -2994,6 +3054,7 @@ mod tests {
             resize: None,
             columns_menu: false,
             controller: Controller::default(),
+            dj_unit: dj_unit::DjUnit::default(),
             mpris: None,
             mpris_told: None,
         }

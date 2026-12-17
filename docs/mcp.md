@@ -58,12 +58,15 @@ All answers are compact JSON. Track and playlist ids are the backend's ([they ar
 | `discard_changes` | Replace the working copy by the library | `PullFromSource` |
 | `sync_to_library` | Make another library (a USB stick's) like the open one, as "Sync to…" does: playlists, and stars, genres, analysis, hot cues and loops, paths, files, stems and SoundSwitch projects as asked; a preview unless `apply`, and `reverse` for the other way | `GetLibrarySyncDiff`, `SyncToLibrary` |
 | `play_tracks`, `toggle_pause`, `stop_playback`, `playback_status` | Play on this computer | `Play`, `TogglePause`, `Stop`, `GetStatus` |
+| `connect_dj_unit`, `dj_unit_status`, `disconnect_dj_unit` | Follow a DJ unit on the network over StageLinQ (an SC LIVE 4, a Prime player; see `docs/architecture.md`): what its decks do (track, file, playing, tempo, playhead, fader, master) and, if a library is open, each loaded deck's track in it (`library_track`). `connect_dj_unit` waits up to 8 seconds for the unit. Only reads: the unit can't be controlled | `StageLinqService.SetEnabled`/`GetState`, `FindTracksByPath`, `ListTracks` |
 
 `save_changes`, `discard_changes`, `sync_to_library` and `delete_playlist` are marked destructive (`destructiveHint`), so clients ask before they run them. The server's instructions also tell the model to save only when the user asks. The read-only tools are marked `readOnlyHint`.
 
 Each tool that needs tracks fetches the whole list from the backend (`ListTracks`) and filters it in the server, rather than keeping a copy. That is quick on the loopback connection, and it cannot go stale after an edit.
 
 `SetPlaylistTracks` was added to the API for this server (an additive change within `v1`). The UI does not use it.
+
+The server's backend follows a DJ unit on its own, apart from the app's: both can follow the same unit at the same time (each announces itself with a token of its own).
 
 ## Tests
 

@@ -15,6 +15,7 @@ mod beatgrid;
 mod cache;
 mod controller;
 mod cues;
+mod dj_unit;
 mod folder;
 mod folder_import;
 mod library;
@@ -44,6 +45,7 @@ use open_engine_api::v1::backend_service_server::BackendServiceServer;
 use open_engine_api::v1::controller_service_server::ControllerServiceServer;
 use open_engine_api::v1::library_service_server::LibraryServiceServer;
 use open_engine_api::v1::playback_service_server::PlaybackServiceServer;
+use open_engine_api::v1::stage_linq_service_server::StageLinqServiceServer;
 use tokio::net::TcpListener;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server;
@@ -92,7 +94,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .add_service(slot::Routed(authorize.protect(
             PlaybackServiceServer::new(service.clone()).max_decoding_message_size(MAX_MESSAGE_SIZE),
         )))
-        .add_service(authorize.protect(ControllerServiceServer::new(service)))
+        .add_service(authorize.protect(ControllerServiceServer::new(service.clone())))
+        .add_service(authorize.protect(StageLinqServiceServer::new(service)))
         .serve_with_incoming_shutdown(TcpListenerStream::new(listener), async {
             let _ = stopped.await;
         })

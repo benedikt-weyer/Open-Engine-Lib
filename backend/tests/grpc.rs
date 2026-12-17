@@ -1447,6 +1447,89 @@ async fn hears_a_connected_dj_controller() {
 }
 
 #[tokio::test]
+async fn follows_a_dj_unit_only_when_asked_and_finds_its_tracks_by_path() {
+    use open_engine_api::v1::stage_linq_service_client::StageLinqServiceClient;
+    use open_engine_api::v1::{
+        FindTracksByPathRequest, GetStageLinqStateRequest, SetStageLinqEnabledRequest,
+        StageLinqStatus, WatchStageLinqRequest,
+    };
+
+    let temp = TempDir::new("dj-unit");
+    fixture_library(&temp.0);
+    let running = start(&temp.0.join("cache"));
+    let channel = channel(&running).await;
+    let mut unit = StageLinqServiceClient::with_interceptor(
+        channel.clone(),
+        with_token as fn(Request<()>) -> Result<Request<()>, Status>,
+    );
+
+    // Off until asked; a watcher hears it go on and off again.
+    let mut watch = unit
+        .watch(WatchStageLinqRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    let first = watch.message().await.unwrap().unwrap();
+    assert!(!first.enabled);
+    assert_eq!(first.status(), StageLinqStatus::Off);
+    let on = unit
+        .set_enabled(SetStageLinqEnabledRequest { enabled: true })
+        .await
+        .unwrap()
+        .into_inner();
+    // (Searching, or further along if a unit happens to be on the network.)
+    assert!(on.enabled && on.status() != StageLinqStatus::Off, "{on:?}");
+    let heard = tokio::time::timeout(Duration::from_secs(5), watch.message())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(heard.enabled);
+    unit.set_enabled(SetStageLinqEnabledRequest { enabled: false })
+        .await
+        .unwrap();
+    let state = unit
+        .get_state(GetStageLinqStateRequest {})
+        .await
+        .unwrap()
+        .into_inner();
+    assert_eq!(state.status(), StageLinqStatus::Off);
+
+    // A deck's file is found in the open library by the end of its path.
+    let mut library =
+        LibraryServiceClient::new(InterceptedService::new(channel, with_token as fn(_) -> _));
+    let find = |paths: &[&str]| FindTracksByPathRequest {
+        paths: paths.iter().map(|path| path.to_string()).collect(),
+    };
+    assert_eq!(
+        code(library.find_tracks_by_path(find(&["Music/one.flac"])).await),
+        Code::FailedPrecondition,
+        "no library is open"
+    );
+    library
+        .open_library(OpenLibraryRequest {
+            path: temp.0.display().to_string(),
+        })
+        .await
+        .unwrap();
+    let found = library
+        .find_tracks_by_path(find(&[
+            "Engine-Tracks/B/Y/two.mp3",
+            "Music/one.flac",
+            "Engine-Tracks/nobody.flac",
+            "three.mp4",
+        ]))
+        .await
+        .unwrap()
+        .into_inner()
+        .tracks;
+    let ids: Vec<Option<u32>> = found.iter().map(|track| track.track_id).collect();
+    // (Ids are the tracks' places in the list; the streaming one has no file to match.)
+    assert_eq!(ids, [Some(1), Some(0), None, None]);
+    assert_eq!(found[0].path, "Engine-Tracks/B/Y/two.mp3");
+}
+
+#[tokio::test]
 async fn exits_when_the_ui_goes_away() {
     let temp = TempDir::new("exit");
     let mut running = start(&temp.0.join("cache"));

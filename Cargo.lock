@@ -2215,6 +2215,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3535,6 +3545,7 @@ dependencies = [
  "rusqlite",
  "serde",
  "sha1",
+ "stagelinq",
  "tokio",
  "tokio-stream",
  "toml",
@@ -4913,6 +4924,16 @@ name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
+
+[[package]]
+name = "stagelinq"
+version = "0.1.0"
+dependencies = [
+ "if-addrs",
+ "serde_json",
+ "socket2",
+ "tokio",
+]
 
 [[package]]
 name = "static_assertions"

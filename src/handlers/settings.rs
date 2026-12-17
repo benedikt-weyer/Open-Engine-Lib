@@ -169,7 +169,10 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
         }
 
         Message::BackendStarted(Ok(backend)) => {
-            let controller = super::controller::start(state, &backend);
+            let controller = Task::batch([
+                super::controller::start(state, &backend),
+                super::dj_unit::start(state, &backend),
+            ]);
             state.backend = BackendState::Ready(backend);
             if let Some((path, restore)) = state.open_when_ready.take() {
                 return Task::batch([controller, state.open(path, restore)]);

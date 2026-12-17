@@ -1,0 +1,91 @@
+// Following a DJ unit (Denon DJ / Engine DJ: an SC LIVE 4, Prime players) over StageLinQ, the
+// protocol it tells other programs on the network what it does with: which track is loaded on
+// each deck, whether it plays, its tempo, where its playhead is and the channel faders. The
+// library process finds the unit (the first one that announces itself, and the next one when
+// it goes away), stays connected and reports. It only follows: StageLinQ gives no way to
+// control the unit. Off when the backend starts.
+syntax = "proto3";
+
+package openenginelib.v1;
+
+service StageLinqService {
+  // The state now, and again whenever it changes (a track loaded, a playhead moved: while a
+  // deck plays, about 20 times a second).
+  rpc Watch(WatchStageLinqRequest) returns (stream StageLinqState);
+  // The state now.
+  rpc GetState(GetStageLinqStateRequest) returns (StageLinqState);
+  // Starts or stops following a unit.
+  rpc SetEnabled(SetStageLinqEnabledRequest) returns (StageLinqState);
+}
+
+message WatchStageLinqRequest {}
+
+message GetStageLinqStateRequest {}
+
+message SetStageLinqEnabledRequest {
+  bool enabled = 1;
+}
+
+enum StageLinqStatus {
+  STAGE_LINQ_STATUS_UNSPECIFIED = 0;
+  // Not following.
+  STAGE_LINQ_STATUS_OFF = 1;
+  // Listening for a unit on the network.
+  STAGE_LINQ_STATUS_SEARCHING = 2;
+  // A unit was heard and is being connected to (`unit` has its name and address).
+  STAGE_LINQ_STATUS_CONNECTING = 3;
+  STAGE_LINQ_STATUS_CONNECTED = 4;
+  // The network can't be listened on (`error` says why); tried again after a while.
+  STAGE_LINQ_STATUS_FAILED = 5;
+}
+
+message StageLinqState {
+  bool enabled = 1;
+  StageLinqStatus status = 2;
+  // The unit connected to or being connected to.
+  optional StageLinqUnit unit = 3;
+  // Why the network can't be listened on, or why the last unit was lost.
+  optional string error = 4;
+}
+
+message StageLinqUnit {
+  // As it announces itself ("scx4" for an SC LIVE 4).
+  string name = 1;
+  string software_name = 2;
+  string software_version = 3;
+  string address = 4;
+  repeated StageLinqDeck decks = 5;
+}
+
+message StageLinqDeck {
+  // 1 to 4.
+  uint32 number = 1;
+  bool loaded = 2;
+  string title = 3;
+  string artist = 4;
+  // Where the track's file is, as the unit names it
+  // (`net://<device>/<drive>/Engine-Tracks/Artist/Album/file.flac`).
+  string network_path = 5;
+  // The name of the drive the file is on, and its path within the drive (what
+  // `LibraryService.FindTracksByPath` takes). Empty if the network path is not of that form.
+  string drive = 6;
+  string drive_path = 7;
+  bool playing = 8;
+  // The tempo the deck plays at, and the track's own.
+  double bpm = 9;
+  double track_bpm = 10;
+  // The playhead, in seconds into the track.
+  double position_seconds = 11;
+  // How fast the playhead moves: 1 at the track's own tempo, 0 when it stands.
+  double speed = 12;
+  double length_seconds = 13;
+  // The beat the playhead is at (fractional) and how many beats the track has.
+  double beat = 14;
+  double total_beats = 15;
+  // The channel fader, 0 (down) to its top.
+  double fader = 16;
+  // The deck is the tempo master.
+  bool master = 17;
+  // Engine's key number of the track (see docs/engine-library-format.md).
+  optional int32 key = 18;
+}

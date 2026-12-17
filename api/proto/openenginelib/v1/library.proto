@@ -364,6 +364,26 @@ service LibraryService {
   // INTERNAL if it can't be decoded, separated or written. Runs alongside the other calls as
   // `AnalyzeTrack` does (`GetJobProgress`), and finds the track again at the end.
   rpc GenerateStems(GenerateStemsRequest) returns (GenerateStemsResponse);
+  // Finds the tracks of the library whose files are at the given paths, as a DJ unit names a
+  // track's file within its drive (`Engine-Tracks/Artist/Album/file.flac`, see
+  // `StageLinqDeck.drive_path`). A track matches when the end of its path (its file name at
+  // least) is the end of the path asked for; the one whose path has the most folders in
+  // common wins. The answers are in the order of the paths, without a track id for a path no
+  // track has. Errors: FAILED_PRECONDITION if no library is open.
+  rpc FindTracksByPath(FindTracksByPathRequest) returns (FindTracksByPathResponse);
+}
+
+message FindTracksByPathRequest {
+  repeated string paths = 1;
+}
+
+message FoundTrack {
+  string path = 1;
+  optional uint32 track_id = 2;
+}
+
+message FindTracksByPathResponse {
+  repeated FoundTrack tracks = 1;
 }
 
 message GenerateStemsRequest {

@@ -1,7 +1,8 @@
-//! The waveform display of the track in the player, like a DJ deck's: a zoomed,
-//! scrolling waveform around the playhead with the beatgrid, the loops and the cues drawn
-//! over it, and the whole track below it (with them too) to see where you are and to jump to
-//! somewhere else.
+//! The waveform display of a track, like a DJ deck's: a zoomed, scrolling waveform around the
+//! playhead with the beatgrid, the loops and the cues drawn over it, and the whole track below
+//! it (with them too) to see where you are and to jump to somewhere else. It shows the track in
+//! the app's player (which it can scratch and seek) or the one on a deck of the DJ unit
+//! followed over StageLinQ (which it only shows); up to four are stacked, smaller then.
 //!
 //! How the waveform is colored is a setting (`WaveformColors`) that can also be changed
 //! from a menu next to the display.
@@ -17,7 +18,7 @@ use iced::advanced::{
     Clipboard, Layout, Renderer as AdvancedRenderer, Shell, layout, mouse, renderer,
 };
 use iced::widget::canvas::{Action, Frame, Geometry, Path, Text};
-use iced::widget::{canvas, column, container, pick_list, row, text};
+use iced::widget::{canvas, column, container, pick_list, text};
 use iced::{
     Color, Element, Event, Fill, Length, Pixels, Point, Rectangle, Renderer, Size, Theme, Vector,
     window,
@@ -36,6 +37,9 @@ use crate::waveform::{Bands, Display, Serial, Waveform};
 const VISIBLE_SECONDS: f64 = 6.0;
 const ZOOM_HEIGHT: f32 = 110.0;
 const OVERVIEW_HEIGHT: f32 = 44.0;
+/// The same when several waveforms are stacked.
+const COMPACT_ZOOM_HEIGHT: f32 = 72.0;
+const COMPACT_OVERVIEW_HEIGHT: f32 = 24.0;
 /// How much of the track one cached piece of the zoomed waveform holds. A piece is drawn
 /// (the outline built, its triangles made) once, and then only moved as the track plays.
 const PIECE_SECONDS: f64 = 12.0;
@@ -83,70 +87,103 @@ pub struct Marks<'a> {
     pub loops: &'a [Loop],
 }
 
-pub fn view<'a>(
+/// How a waveform is drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct Look {
+    pub colors: WaveformColors,
+    /// Smaller, for when several waveforms are stacked.
+    pub compact: bool,
+    /// Dragging scratches the track and clicking the overview jumps in it: only for the app's
+    /// own player (a DJ unit's deck is only shown).
+    pub interactive: bool,
+}
+
+impl Look {
+    fn heights(self) -> (f32, f32) {
+        if self.compact {
+            (COMPACT_ZOOM_HEIGHT, COMPACT_OVERVIEW_HEIGHT)
+        } else {
+            (ZOOM_HEIGHT, OVERVIEW_HEIGHT)
+        }
+    }
+}
+
+/// The waveform of a track: the zoomed one around the playhead and the whole track below it,
+/// or what is said instead while it is being made or if there is none.
+pub fn waveform<'a>(
     display: Display<'a>,
     marks: Marks<'a>,
     clock: Clock,
-    colors: WaveformColors,
+    look: Look,
     language: Language,
 ) -> Element<'a, Message> {
     let strings = language.strings();
-
     let waveform = match display {
         Display::Ready(waveform) => waveform,
-        Display::Loading | Display::Unavailable => {
-            let message = match display {
-                Display::Loading => &strings.waveform_loading,
-                _ => &strings.waveform_unavailable,
-            };
-            return container(text(message).style(text::secondary))
-                .center_x(Fill)
-                .center_y(ZOOM_HEIGHT + OVERVIEW_HEIGHT)
-                .style(container::bordered_box)
-                .into();
-        }
+        Display::Loading => return placeholder(&strings.waveform_loading, look.compact),
+        Display::Unavailable => return placeholder(&strings.waveform_unavailable, look.compact),
     };
-
-    let grid = match &waveform.grid {
-        Some(grid) => fill(
-            &strings.beatgrid_bpm,
-            &[("bpm", &format!("{:.1}", grid.bpm()))],
-        ),
-        None => strings.beatgrid_none.clone(),
-    };
-
-    // A quick way to change the colors without going to the settings.
-    let choices = WaveformColors::ALL.map(|colors| scheme_choice(language, colors));
-    let scheme_menu = pick_list(
-        choices.to_vec(),
-        Some(scheme_choice(language, colors)),
-        |choice: SchemeChoice| Message::WaveformColorsSelected(choice.colors),
-    )
-    .text_size(13)
-    .padding([2, 8]);
-
+    let (zoom_height, overview_height) = look.heights();
     column![
         Element::from(ScrollingWaveform {
             waveform,
             marks,
             clock,
-            colors
+            colors: look.colors,
+            height: zoom_height,
+            interactive: look.interactive,
         }),
         canvas(Overview {
             waveform,
             marks,
             clock,
-            colors
+            colors: look.colors,
+            interactive: look.interactive,
         })
         .width(Fill)
-        .height(OVERVIEW_HEIGHT),
-        row![
-            text(grid).size(13).style(text::secondary).width(Fill),
-            scheme_menu
-        ]
-        .align_y(iced::Center),
+        .height(overview_height),
     ]
     .spacing(4)
+    .into()
+}
+
+/// A message where a waveform would be, as tall as one.
+pub fn placeholder<'a>(message: &str, compact: bool) -> Element<'a, Message> {
+    let (zoom_height, overview_height) = Look {
+        colors: WaveformColors::default(),
+        compact,
+        interactive: false,
+    }
+    .heights();
+    container(text(message.to_owned()).style(text::secondary))
+        .center_x(Fill)
+        .center_y(zoom_height + overview_height + 4.0)
+        .style(container::bordered_box)
+        .into()
+}
+
+/// What a track's beatgrid says: its tempo, or that it has none.
+pub fn grid_label(waveform: &Waveform, language: Language) -> String {
+    let strings = language.strings();
+    match &waveform.grid {
+        Some(grid) => fill(
+            &strings.beatgrid_bpm,
+            &[("bpm", &format!("{:.1}", grid.bpm()))],
+        ),
+        None => strings.beatgrid_none.clone(),
+    }
+}
+
+/// A quick way to change the colors without going to the settings.
+pub fn scheme_menu<'a>(colors: WaveformColors, language: Language) -> Element<'a, Message> {
+    let choices = WaveformColors::ALL.map(|colors| scheme_choice(language, colors));
+    pick_list(
+        choices.to_vec(),
+        Some(scheme_choice(language, colors)),
+        |choice: SchemeChoice| Message::WaveformColorsSelected(choice.colors),
+    )
+    .text_size(13)
+    .padding([2, 8])
     .into()
 }
 
@@ -328,6 +365,9 @@ struct ScrollingWaveform<'a> {
     marks: Marks<'a>,
     clock: Clock,
     colors: WaveformColors,
+    height: f32,
+    /// Dragging it scratches the track.
+    interactive: bool,
 }
 
 impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
@@ -340,7 +380,7 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
     }
 
     fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fixed(ZOOM_HEIGHT))
+        Size::new(Length::Fill, Length::Fixed(self.height))
     }
 
     fn layout(
@@ -349,7 +389,7 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
         _renderer: &Renderer,
         limits: &layout::Limits,
     ) -> layout::Node {
-        layout::atomic(limits, Length::Fill, Length::Fixed(ZOOM_HEIGHT))
+        layout::atomic(limits, Length::Fill, Length::Fixed(self.height))
     }
 
     fn update(
@@ -367,6 +407,7 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
         let pixels_per_second = f64::from(bounds.width) / VISIBLE_SECONDS;
         let state = tree.state.downcast_mut::<ZoomState>();
         match event {
+            Event::Mouse(_) if !self.interactive => {}
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(point) = cursor.position_in(bounds) {
                     state.drag = Some(Drag {
@@ -423,7 +464,9 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<ZoomState>();
-        if state.drag.is_some_and(|drag| drag.scratching) {
+        if !self.interactive {
+            mouse::Interaction::default()
+        } else if state.drag.is_some_and(|drag| drag.scratching) {
             mouse::Interaction::Grabbing
         } else if cursor.is_over(layout.bounds()) {
             mouse::Interaction::Grab
@@ -704,6 +747,8 @@ struct Overview<'a> {
     marks: Marks<'a>,
     clock: Clock,
     colors: WaveformColors,
+    /// Clicking jumps there.
+    interactive: bool,
 }
 
 /// What the overview keeps between frames: the waveform it drew, and which one that was.
@@ -724,7 +769,7 @@ impl canvas::Program<Message> for Overview<'_> {
         cursor: mouse::Cursor,
     ) -> Option<Action<Message>> {
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.interactive => {
                 let point = cursor.position_in(bounds)?;
                 let seconds = f64::from(point.x / bounds.width) * self.waveform.duration;
                 Some(Action::publish(Message::SeekTo(seconds as f32)).and_capture())
@@ -827,7 +872,7 @@ impl canvas::Program<Message> for Overview<'_> {
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if cursor.is_over(bounds) {
+        if self.interactive && cursor.is_over(bounds) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()

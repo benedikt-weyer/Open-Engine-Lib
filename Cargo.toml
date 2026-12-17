@@ -3,8 +3,8 @@
 # assistants, another client of the backend. All share one version, which the release
 # workflow patches from the tag.
 [workspace]
-members = ["api", "backend", "mcp"]
-default-members = [".", "backend", "mcp"]
+members = ["api", "backend", "mcp", "stagelinq"]
+default-members = [".", "backend", "mcp", "stagelinq"]
 
 # `rten-gemm` (the neural network runtime under Beat This!, the beat tracking of the analysis)
 # uses an AVX-512 intrinsic that the standard library of the Nix toolchain declares for a

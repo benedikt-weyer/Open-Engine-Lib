@@ -283,6 +283,32 @@ fn profile_picker<'a>(
 /// The controller: whether it is used, what is connected and what each action is bound to,
 /// with a button to bind it by pressing a control. (The backend does the listening and the
 /// learning; this shows what it says.)
+/// "Control software from controller": following a DJ unit on the network over StageLinQ.
+fn dj_unit_section<'a>(
+    page: Column<'a, Message>,
+    strings: &'a Strings,
+    follow: bool,
+    status: Option<String>,
+) -> Column<'a, Message> {
+    let mut page = page
+        .push(text(&strings.dj_unit_heading).size(20))
+        .push(
+            checkbox(follow)
+                .label(&strings.follow_unit_toggle)
+                .on_toggle(Message::FollowUnitToggled),
+        )
+        .push(
+            text(&strings.follow_unit_tip)
+                .size(14)
+                .style(text::secondary),
+        )
+        .push(text(&strings.dj_unit_hint).size(14).style(text::secondary));
+    if let Some(status) = status {
+        page = page.push(text(status));
+    }
+    page
+}
+
 fn controller_section<'a>(
     page: Column<'a, Message>,
     strings: &'a Strings,
@@ -362,6 +388,14 @@ fn controller_section<'a>(
 
 /// `draft` is the gain slider that is being dragged, and `delay_draft` the delay slider:
 /// they show where they are before it is saved.
+/// The DJ hardware the settings show the state of.
+pub struct Devices<'a> {
+    /// The MIDI controller.
+    pub controller: &'a Controller,
+    /// How following the DJ unit over StageLinQ goes, in a few words (while it is on).
+    pub unit_status: Option<String>,
+}
+
 pub fn view<'a>(
     config: &'a ConfigStore,
     error: Option<&'a str>,
@@ -369,8 +403,12 @@ pub fn view<'a>(
     delay_draft: Option<i32>,
     stems_key_draft: Option<&'a str>,
     new_profile_name: &'a str,
-    controller: &'a Controller,
+    devices: Devices<'a>,
 ) -> Element<'a, Message> {
+    let Devices {
+        controller,
+        unit_status,
+    } = devices;
     let current = config.effective();
     let language = current.language;
     let strings = language.strings();
@@ -458,6 +496,7 @@ pub fn view<'a>(
     );
 
     page = controller_section(page, strings, current.controller_enabled, controller);
+    page = dj_unit_section(page, strings, current.follow_unit, unit_status);
     let stems_key = stems_key_draft.map_or_else(|| current.stems_key.clone(), str::to_owned);
     page = stems_section(page, strings, &stems_key);
 
