@@ -11,18 +11,14 @@
 //! - it exits when its stdin is closed, which is how it notices that the library process is
 //!   gone.
 
-mod analysis;
-mod character;
-mod engine;
 mod midi;
-mod overview;
-mod player;
-mod scratch;
+mod models;
 mod separate;
 mod service;
-mod stems;
-mod structure;
-mod waveform;
+
+// The analysis and the playback are the `dj-audio` crates; under the names they had here.
+use dj_audio_analysis::{beats as analysis, character, overview, structure, waveform};
+use dj_audio_playback::{engine, player, stems};
 
 use std::process::ExitCode;
 
@@ -49,6 +45,7 @@ async fn main() -> ExitCode {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let authorize = Authorize::from_env()?;
+    models::use_ffmpeg();
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
 

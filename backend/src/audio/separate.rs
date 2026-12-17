@@ -16,7 +16,7 @@ use ort::value::Tensor;
 use realfft::num_complex::Complex32;
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 
-/// The model's file, looked for in the models folders (see `analysis::model_dirs`).
+/// The model's file, looked for in the models folders (see `models::model_dirs`).
 pub const MODEL_FILE: &str = "bs_roformer_4stem_rhythm_fp16.onnx";
 /// The sample rate the model was trained at.
 pub const SAMPLE_RATE: u32 = 44_100;
@@ -47,26 +47,12 @@ fn onnxruntime() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("libonnxruntime.so"))
 }
 
-/// ONNX Runtime, loaded once per process.
+/// ONNX Runtime, loaded once per process (by the analysis crate, whose energy and vocals need
+/// it too).
 pub(crate) fn runtime() -> Result<&'static ort::environment::Environment, String> {
-    static RUNTIME: std::sync::OnceLock<Result<ort::environment::Environment, String>> =
-        std::sync::OnceLock::new();
-    RUNTIME
-        .get_or_init(|| {
-            let path = onnxruntime();
-            ort::init_from(&path)
-                .map_err(|error| error.to_string())
-                .and_then(|builder| builder.build().map_err(|error| error.to_string()))
-                .map_err(|error| {
-                    format!(
-                        "ONNX Runtime is needed to separate stems, and {} could not be loaded: \
-                         {error}",
-                        path.display()
-                    )
-                })
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    dj_audio_analysis::onnx::load(&onnxruntime()).map_err(|error| {
+        format!("ONNX Runtime is needed to separate stems and analyse energy: {error}")
+    })
 }
 
 /// The periodic Hann window of `torch.hann_window(2048)`.
@@ -220,7 +206,7 @@ fn decode(path: &Path) -> Result<[Vec<f32>; 2], SeparateError> {
     if !path.is_file() {
         return Err(SeparateError::NotFound(path.to_path_buf()));
     }
-    let output = std::process::Command::new(crate::stems::ffmpeg())
+    let output = std::process::Command::new(dj_audio_playback::ffmpeg::path_of_ffmpeg())
         .args(["-nostdin", "-v", "error", "-i"])
         .arg(path)
         .args([

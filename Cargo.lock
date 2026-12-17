@@ -1187,6 +1187,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "dj-audio-analysis"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1aab35141d9098b6143f322dcc91fd06104812571f53aae4de64a11edabacb20"
+dependencies = [
+ "beat-this",
+ "ebur128",
+ "libkeyfinder-sys",
+ "ort",
+ "realfft",
+ "rodio",
+]
+
+[[package]]
+name = "dj-audio-playback"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2a2cbd7fc541a636c9cdb05c62f5bc9f9d3b30e64c8e03eac2fac0c3c445912"
+dependencies = [
+ "aes",
+ "dirs",
+ "rodio",
+ "tokio",
+]
+
+[[package]]
 name = "dlib"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3527,21 +3553,18 @@ dependencies = [
 name = "open-engine-backend"
 version = "0.1.0"
 dependencies = [
- "aes",
  "alsa",
- "beat-this",
  "crc32fast",
  "dirs",
- "ebur128",
+ "dj-audio-analysis",
+ "dj-audio-playback",
  "flate2",
  "getrandom 0.4.3",
  "image",
- "libkeyfinder-sys",
  "lofty",
  "open-engine-api",
  "ort",
  "realfft",
- "rodio",
  "rusqlite",
  "serde",
  "sha1",

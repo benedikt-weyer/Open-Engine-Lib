@@ -1,4 +1,4 @@
-//! What the analysis of a track (`audio/analysis.rs`: the beats from Beat This!, the key from
+//! What the analysis of a track (`beats` of the `dj-audio-analysis` crate: the beats from Beat This!, the key from
 //! libKeyFinder) is written as in an Engine library: the beatgrid (`beatData`), the track
 //! data (`trackData`) and the key and tempo of the track. See `docs/engine-library-format.md`
 //! for the layouts.

@@ -268,7 +268,7 @@ impl AudioService for Service {
                         )),
                     }));
                 };
-                let last = match analysis::analyze(&path, &analysis::model_dirs(), &progress) {
+                let last = match analysis::analyze(&path, &crate::models::model_dirs(), &progress) {
                     Ok(found) => Ok(api::AudioAnalyzeTrackEvent {
                         event: Some(api::audio_analyze_track_event::Event::Found(
                             api::AudioFound {
@@ -346,24 +346,26 @@ impl AudioService for Service {
                     }));
                     !events.is_closed()
                 };
-                let last =
-                    match separate::generate(&path, &analysis::model_dirs(), &key, &out, &progress)
-                    {
-                        Ok(()) => Ok(api::AudioSeparateStemsEvent {
-                            event: Some(api::audio_separate_stems_event::Event::Done(
-                                api::AudioStemsDone {},
-                            )),
-                        }),
-                        Err(separate::SeparateError::NotFound(path)) => Err(Status::not_found(
-                            format!("{} does not exist", path.display()),
+                let last = match separate::generate(
+                    &path,
+                    &crate::models::model_dirs(),
+                    &key,
+                    &out,
+                    &progress,
+                ) {
+                    Ok(()) => Ok(api::AudioSeparateStemsEvent {
+                        event: Some(api::audio_separate_stems_event::Event::Done(
+                            api::AudioStemsDone {},
                         )),
-                        Err(separate::SeparateError::Missing(message)) => {
-                            Err(Status::failed_precondition(message))
-                        }
-                        Err(separate::SeparateError::Failed(message)) => {
-                            Err(Status::internal(message))
-                        }
-                    };
+                    }),
+                    Err(separate::SeparateError::NotFound(path)) => Err(Status::not_found(
+                        format!("{} does not exist", path.display()),
+                    )),
+                    Err(separate::SeparateError::Missing(message)) => {
+                        Err(Status::failed_precondition(message))
+                    }
+                    Err(separate::SeparateError::Failed(message)) => Err(Status::internal(message)),
+                };
                 let _ = events.blocking_send(last);
             })
             .map_err(|error| {
@@ -391,7 +393,7 @@ impl AudioService for Service {
                 path.display()
             )));
         }
-        let dirs = analysis::model_dirs();
+        let dirs = crate::models::model_dirs();
         let models = character::find_models(&dirs).ok_or_else(|| {
             Status::failed_precondition(format!(
                 "the Essentia models ({}) are needed in an `{}` folder of one of: {}",
