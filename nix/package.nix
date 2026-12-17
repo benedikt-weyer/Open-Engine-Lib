@@ -79,7 +79,6 @@ let
       ../api
       ../backend
       ../mcp
-      ../stagelinq
       ../locales
       ../packaging
       ../vendor
