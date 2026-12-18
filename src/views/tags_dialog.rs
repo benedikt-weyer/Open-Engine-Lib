@@ -103,7 +103,7 @@ pub fn modal(dialog: &Dialog, language: Language) -> Element<'_, Message> {
     let none = || strings.tags_none.clone();
 
     let energies = std::iter::once((None, none()))
-        .chain((1..=10).map(|energy| (Some(energy), energy.to_string())));
+        .chain((1..=open_engine_api::ENERGY_MAX).map(|energy| (Some(energy), energy.to_string())));
     let positions = std::iter::once((None, none())).chain(
         SetPosition::ALL
             .into_iter()

@@ -1431,7 +1431,7 @@ impl std::fmt::Display for EnergyChoice {
     }
 }
 
-/// The energy of a track as a menu to change it with: 1 to 10, or none. Choosing a level
+/// The energy of a track as a menu to change it with: 1 to `ENERGY_MAX`, or none. Choosing a level
 /// writes it to the working copy at once. Pointing at it says the day it last changed, if
 /// that is known.
 fn energy_cell<'a>(
@@ -1441,7 +1441,7 @@ fn energy_cell<'a>(
     language: Language,
 ) -> Element<'a, Message> {
     let choices: Vec<EnergyChoice> = std::iter::once(EnergyChoice(None))
-        .chain((1..=10).map(|level| EnergyChoice(Some(level))))
+        .chain((1..=open_engine_api::ENERGY_MAX).map(|level| EnergyChoice(Some(level))))
         .collect();
     let menu = pick_list(choices, Some(EnergyChoice(energy)), move |choice| {
         Message::SetEnergy {

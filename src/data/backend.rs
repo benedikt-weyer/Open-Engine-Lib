@@ -740,7 +740,7 @@ fn tags_from(state: &TrackTagState) -> Tags {
         energy: state
             .energy
             .and_then(|energy| u8::try_from(energy).ok())
-            .filter(|energy| (1..=10).contains(energy)),
+            .filter(|energy| (1..=open_engine_api::ENERGY_MAX).contains(energy)),
         energy_changed: state.energy_changed.clone(),
         position: match state.set_position() {
             SetPositionState::Warmup => Some(SetPosition::Warmup),

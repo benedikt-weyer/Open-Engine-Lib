@@ -24,8 +24,8 @@ analysis = ["dj-audio-analysis/beats-and-key"]
 [dependencies]
 crc32fast = "1.5.2"
 # Analysing and playing tracks: https://github.com/benedikt-weyer/dj-audio (the audio process).
-dj-audio-analysis = { version = "0.1", default-features = false, features = ["character"] }
-dj-audio-playback = "0.1"
+dj-audio-analysis = { version = "0.2", default-features = false, features = ["character"] }
+dj-audio-playback = "0.2"
 dirs = "7.0.0"
 flate2 = "1.1.10"
 getrandom = "0.4.3"

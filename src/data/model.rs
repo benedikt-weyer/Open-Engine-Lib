@@ -77,7 +77,7 @@ impl SetPosition {
 /// with the day it last changed (`YYYY-MM-DD`) if the item says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Tags {
-    /// 1 to 10.
+    /// 1 to 20 (`ENERGY_MAX`).
     pub energy: Option<u8>,
     pub energy_changed: Option<String>,
     pub position: Option<SetPosition>,

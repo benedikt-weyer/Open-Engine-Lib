@@ -1188,9 +1188,9 @@ dependencies = [
 
 [[package]]
 name = "dj-audio-analysis"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1aab35141d9098b6143f322dcc91fd06104812571f53aae4de64a11edabacb20"
+checksum = "ff8ac51f3d65a272851698ffdb1d4d6ba1ee0239ed7ed9fd864d8f93f6e0df24"
 dependencies = [
  "beat-this",
  "ebur128",
@@ -1202,9 +1202,9 @@ dependencies = [
 
 [[package]]
 name = "dj-audio-playback"
-version = "0.1.0"
+version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2a2cbd7fc541a636c9cdb05c62f5bc9f9d3b30e64c8e03eac2fac0c3c445912"
+checksum = "cd04dba0700b47182e9684bf2f5241dba368cc308f4d8301d04dbd4987f81683"
 dependencies = [
  "aes",
  "dirs",

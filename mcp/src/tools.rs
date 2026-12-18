@@ -684,8 +684,8 @@ impl Session {
         let mut client = self.library(args).await?;
         let track_ids = args.u32_list("track_ids")?;
         let energy = args.opt_u32("energy")?;
-        if energy.is_some_and(|energy| energy > 10) {
-            return Err("energy goes from 1 to 10 (0 clears it)".into());
+        if energy.is_some_and(|energy| energy > u32::from(open_engine_api::ENERGY_MAX)) {
+            return Err("energy goes from 1 to 20 (0 clears it)".into());
         }
         let set_position = args
             .opt_string("set_position")?
@@ -1883,8 +1883,8 @@ pub fn definitions() -> Vec<Value> {
                 "min_stars": {"type": "number", "description": "0 to 5."},
                 "unanalysed_only": {"type": "boolean", "description": "Only tracks with a file and no analysis (no beatgrid, BPM or key)."},
                 "without_genre": {"type": "boolean", "description": "Only tracks that have no genre."},
-                "energy_min": {"type": "integer", "description": "Energy (1 to 10) at least this."},
-                "energy_max": {"type": "integer", "description": "Energy (1 to 10) at most this."},
+                "energy_min": {"type": "integer", "description": "Energy (1 to 20) at least this."},
+                "energy_max": {"type": "integer", "description": "Energy (1 to 20) at most this."},
                 "set_position": {"type": "string", "enum": ["warmup", "build", "peak", "closer", "none"], "description": "Only tracks with this set position (none: without one)."},
                 "vocal": {"type": "string", "enum": ["yes", "no", "none"], "description": "Only vocal (yes) or instrumental (no) tracks (none: not set)."},
                 "playlist_id": {"type": "integer", "description": "Only the tracks of this playlist, in its order."},
@@ -2093,10 +2093,10 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "set_track_tags",
             title: "Set energy, set position, vocal",
-            description: "Sets Open Engine Lib's own fields of tracks: energy (1 to 10), set position (warmup, build, peak, closer) and whether they have vocals. Each is kept as an item in the track's comment, like {OEL energy:6@261216} {OEL pos:peak@261216} {OEL vocal:yes}, with the day it last changed; the rest of the comment stays. Fields not given stay as they are; energy 0 and \"none\" clear one. Smart playlists can use them with comment rules, e.g. comment LIKE '%pos:peak%'.",
+            description: "Sets Open Engine Lib's own fields of tracks: energy (1 to 20), set position (warmup, build, peak, closer) and whether they have vocals. Each is kept as an item in the track's comment, like {OEL energy:6@261216} {OEL pos:peak@261216} {OEL vocal:yes}, with the day it last changed; the rest of the comment stays. Fields not given stay as they are; energy 0 and \"none\" clear one. Smart playlists can use them with comment rules, e.g. comment LIKE '%pos:peak%'.",
             properties: json!({
                 "track_ids": ids("The tracks."),
-                "energy": {"type": "integer", "description": "1 to 10; 0 clears it."},
+                "energy": {"type": "integer", "description": "1 to 20; 0 clears it."},
                 "set_position": {"type": "string", "enum": ["warmup", "build", "peak", "closer", "none"]},
                 "vocal": {"type": "string", "enum": ["yes", "no", "none"], "description": "yes: vocal, no: instrumental, none: clears it."},
             }),
@@ -2125,7 +2125,7 @@ pub fn definitions() -> Vec<Value> {
         Tool {
             name: "detect_track_tags",
             title: "Detect energy and vocals",
-            description: "Analyses tracks' audio for their energy (1 to 10, a fixed formula of loudness, spectral flux, tempo and Essentia models' arousal, aggressiveness, engagement and relaxedness) and whether they have vocals (Essentia's voice/instrumental model), and writes them like set_track_tags: only fields a track does not have yet, unless overwrite. About two seconds a track; at most `limit` tracks a call (tracks that have both fields are skipped), so call again while `remaining` is above 0. Needs the Essentia models (CC BY-NC-SA 4.0) in the models folder.",
+            description: "Analyses tracks' audio for their energy (1 to 20, a fixed formula of loudness, spectral flux, tempo and Essentia models' arousal, aggressiveness, engagement and relaxedness) and whether they have vocals (Essentia's voice/instrumental model), and writes them like set_track_tags: only fields a track does not have yet, unless overwrite. About two seconds a track; at most `limit` tracks a call (tracks that have both fields are skipped), so call again while `remaining` is above 0. Needs the Essentia models (CC BY-NC-SA 4.0) in the models folder.",
             properties: json!({
                 "track_ids": ids("The tracks."),
                 "playlist_id": {"type": "integer", "description": "Instead of track_ids: the tracks of this playlist."},

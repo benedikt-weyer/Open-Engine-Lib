@@ -91,7 +91,7 @@ service LibraryService {
   // are now. The source is not touched until `SyncToSource`.
   // Errors: FAILED_PRECONDITION if no library is open or it is a folder of music,
   // NOT_FOUND for an unknown track id (nothing changes then), INVALID_ARGUMENT for an
-  // energy above 10, INTERNAL if the database can't be written.
+  // energy above 20, INTERNAL if the database can't be written.
   rpc SetTrackTags(SetTrackTagsRequest) returns (SetTrackTagsResponse);
   // Finds the energy and whether there are vocals of tracks from their audio (the audio
   // process's `AnalyzeCharacter`, one track after the other) and writes them like
@@ -495,7 +495,7 @@ enum Vocal {
 message SetTrackTagsRequest {
   // `Track.id`s.
   repeated uint32 track_ids = 1;
-  // Unset: as it is. 0 clears it, 1 to 10 sets it.
+  // Unset: as it is. 0 clears it, 1 to 20 sets it.
   optional uint32 energy = 2;
   // Unset: as it is. `SET_POSITION_UNSPECIFIED` clears it.
   optional SetPosition set_position = 3;

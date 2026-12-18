@@ -34,7 +34,7 @@ service AudioService {
   // Errors: INVALID_ARGUMENT for split points or gains out of range, NOT_FOUND if there is
   // no file at `path` or at `fallback_path`, INTERNAL if it can't be decoded.
   rpc AnalyzeWaveform(AnalyzeWaveformRequest) returns (AnalyzeWaveformResponse);
-  // The character of an audio file: its energy, 1 to 10 (a fixed formula of its loudness,
+  // The character of an audio file: its energy, 1 to 20 (a fixed formula of its loudness,
   // spectral flux and tempo and of Essentia models' arousal, aggressiveness, engagement and
   // relaxedness), and whether it has vocals (Essentia's voice/instrumental model). Takes a
   // few seconds. See docs/architecture.md.
@@ -115,7 +115,7 @@ message AudioAnalyzeCharacterRequest {
 }
 
 message AudioCharacter {
-  // 1 to 10.
+  // 1 to 20.
   uint32 energy = 1;
   // The average of the standardised features the energy is made of.
   double score = 2;

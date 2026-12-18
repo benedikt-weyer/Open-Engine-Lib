@@ -9,6 +9,9 @@
 /// The API version this build of the UI and backend speak.
 pub const API_VERSION: u32 = 1;
 
+/// The highest energy a track can have (Open Engine Lib's own field, 1 to this).
+pub const ENERGY_MAX: u8 = 20;
+
 /// Where the waveform's low, mid and high bands meet by default, in Hz.
 pub const WAVEFORM_LOW_MID_HZ: u32 = 600;
 pub const WAVEFORM_MID_HIGH_HZ: u32 = 4_000;

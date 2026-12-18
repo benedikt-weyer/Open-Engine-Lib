@@ -1860,7 +1860,9 @@ async fn detect_tags_of(
         Err(status) if status.code() == tonic::Code::FailedPrecondition => return Err(status),
         Err(status) => return Ok(failed(status.message().to_owned())),
     };
-    let energy = found.energy.clamp(1, 10) as u8;
+    let energy = found
+        .energy
+        .clamp(1, u32::from(open_engine_api::ENERGY_MAX)) as u8;
     let vocal = found.vocal;
     let written = {
         let library = Arc::clone(&library);
@@ -2115,10 +2117,13 @@ fn tag_edit(request: &api::SetTrackTagsRequest) -> Result<TagEdit, Status> {
     let energy = match request.energy {
         None => None,
         Some(0) => Some(None),
-        Some(energy @ 1..=10) => Some(Some(energy as u8)),
+        Some(energy) if (1..=u32::from(open_engine_api::ENERGY_MAX)).contains(&energy) => {
+            Some(Some(energy as u8))
+        }
         Some(energy) => {
             return Err(Status::invalid_argument(format!(
-                "energy {energy} is not from 1 to 10"
+                "energy {energy} is not from 1 to {}",
+                open_engine_api::ENERGY_MAX
             )));
         }
     };

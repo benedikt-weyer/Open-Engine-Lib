@@ -4,7 +4,7 @@
 //! ```text
 //! item   = "{OEL " key ":" value [ "@" date ] "}"
 //! key    = "energy" | "pos" | "vocal"
-//! value  = 1*2DIGIT                          ; energy: 1 … 10
+//! value  = 1*2DIGIT                          ; energy: 1 … 20
 //!        | "warm" | "build" | "peak" | "close" ; pos
 //!        | "yes" | "no"                      ; vocal
 //! date   = 6DIGIT                            ; YYMMDD, the UTC day the field last changed
@@ -24,6 +24,8 @@
 //! that keeps its value keeps its date.
 
 use std::ops::Range;
+
+use open_engine_api::ENERGY_MAX;
 
 /// Where in a set a track belongs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +114,7 @@ impl Date {
 /// The fields. `None` is a field that is not set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TrackTags {
-    /// 1 to 10.
+    /// 1 to `ENERGY_MAX`.
     pub energy: Option<Field<u8>>,
     pub position: Option<Field<SetPosition>>,
     /// `true` for a vocal track, `false` for an instrumental one.
@@ -137,13 +139,13 @@ pub struct TagEdit {
 
 impl TagEdit {
     /// The fields after the change made on `today`: a field that gets another value is dated
-    /// `today`, one that keeps its value keeps its date. An energy outside 1 to 10 is an
-    /// error.
+    /// `today`, one that keeps its value keeps its date. An energy outside 1 to `ENERGY_MAX`
+    /// is an error.
     pub fn apply(&self, tags: TrackTags, today: Date) -> Result<TrackTags, String> {
         if let Some(Some(energy)) = self.energy
-            && !(1..=10).contains(&energy)
+            && !(1..=ENERGY_MAX).contains(&energy)
         {
-            return Err(format!("energy {energy} is not from 1 to 10"));
+            return Err(format!("energy {energy} is not from 1 to {ENERGY_MAX}"));
         }
         Ok(TrackTags {
             energy: change(tags.energy, self.energy, today),
@@ -256,7 +258,7 @@ fn parse_item(inner: &str) -> (Option<Key>, Option<Value>) {
         Key::Energy => (value.len() <= 2 && value.bytes().all(|b| b.is_ascii_digit()))
             .then(|| value.parse::<u8>().ok())
             .flatten()
-            .filter(|energy| (1..=10).contains(energy))
+            .filter(|energy| (1..=ENERGY_MAX).contains(energy))
             .map(|value| Value::Energy(Field { value, changed })),
         Key::Position => {
             SetPosition::from_word(value).map(|value| Value::Position(Field { value, changed }))
@@ -434,7 +436,7 @@ mod tests {
     #[test]
     fn an_item_that_breaks_the_grammar_does_not_count() {
         for comment in [
-            "{OEL energy:11}",
+            "{OEL energy:21}",
             "{OEL energy:0}",
             "{OEL energy:+6}",
             "{OEL energy:006}",
@@ -478,7 +480,7 @@ mod tests {
         );
         // A broken one and a second one of a key are replaced; a later version's key stays.
         assert_eq!(
-            write("{OEL energy:11} {OEL mood:dark} {OEL energy:3} x", &tags),
+            write("{OEL energy:21} {OEL mood:dark} {OEL energy:3} x", &tags),
             "{OEL energy:6@261216} {OEL mood:dark} {OEL pos:peak@261220} {OEL vocal:yes} x"
         );
         // What is cleared goes, with the space next to it.
@@ -507,7 +509,7 @@ mod tests {
 
     #[test]
     fn what_is_written_is_read_back() {
-        for energy in [None, Some(1), Some(10)] {
+        for energy in [None, Some(1), Some(10), Some(ENERGY_MAX)] {
             for position in [
                 None,
                 Some(SetPosition::Warmup),
@@ -574,7 +576,7 @@ mod tests {
         // Not named: as it was.
         assert_eq!(TagEdit::default().apply(before, LATER).unwrap(), before);
         let too_high = TagEdit {
-            energy: Some(Some(11)),
+            energy: Some(Some(21)),
             ..TagEdit::default()
         };
         assert!(too_high.apply(before, LATER).is_err());

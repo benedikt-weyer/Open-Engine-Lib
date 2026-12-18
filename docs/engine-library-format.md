@@ -144,7 +144,7 @@ Open Engine Lib keeps fields of its own in the comment, as Mixed In Key keeps th
 ```text
 item   = "{OEL " key ":" value [ "@" date ] "}"
 key    = "energy" | "pos" | "vocal"
-value  = 1*2DIGIT                            ; energy: 1 … 10
+value  = 1*2DIGIT                            ; energy: 1 … 20
        | "warm" | "build" | "peak" | "close" ; pos
        | "yes" | "no"                        ; vocal
 date   = 6DIGIT                              ; YYMMDD, the UTC day the field last changed

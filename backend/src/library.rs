@@ -3915,7 +3915,7 @@ mod tests {
         assert_eq!(library.playlists()[peak].tracks, [0]);
 
         let too_high = TagEdit {
-            energy: Some(Some(11)),
+            energy: Some(Some(21)),
             ..TagEdit::default()
         };
         assert!(matches!(

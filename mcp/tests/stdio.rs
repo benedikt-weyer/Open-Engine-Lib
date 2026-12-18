@@ -409,8 +409,8 @@ fn builds_a_playlist_and_saves_it_to_the_library() {
     assert_eq!(peak["tracks"], 2);
     assert!(
         client
-            .failing_tool("set_track_tags", json!({"track_ids": [late], "energy": 11}))
-            .contains("10")
+            .failing_tool("set_track_tags", json!({"track_ids": [late], "energy": 21}))
+            .contains("20")
     );
     client.tool("save_changes", json!({}));
     assert!(
