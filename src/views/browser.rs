@@ -9,8 +9,8 @@ use std::sync::Arc;
 use iced::widget::canvas::{Frame, Geometry, Path};
 use iced::widget::image::Handle;
 use iced::widget::{
-    Space, button, canvas, checkbox, column, container, image, mouse_area, responsive, row,
-    scrollable, text, tooltip,
+    Space, button, canvas, checkbox, column, container, image, mouse_area, pick_list, responsive,
+    row, scrollable, text, tooltip,
 };
 use iced::{
     Border, Color, ContentFit, Element, Fill, Point, Rectangle, Renderer, Size, Theme, mouse,
@@ -1418,6 +1418,52 @@ fn tag_cell<'a>(
     }
 }
 
+/// An entry of the energy menu of a row: a level, or none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct EnergyChoice(Option<u8>);
+
+impl std::fmt::Display for EnergyChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self.0 {
+            Some(energy) => write!(f, "{energy}"),
+            None => f.write_str("–"),
+        }
+    }
+}
+
+/// The energy of a track as a menu to change it with: 1 to 10, or none. Choosing a level
+/// writes it to the working copy at once. Pointing at it says the day it last changed, if
+/// that is known.
+fn energy_cell<'a>(
+    track: u32,
+    energy: Option<u8>,
+    changed: Option<&str>,
+    language: Language,
+) -> Element<'a, Message> {
+    let choices: Vec<EnergyChoice> = std::iter::once(EnergyChoice(None))
+        .chain((1..=10).map(|level| EnergyChoice(Some(level))))
+        .collect();
+    let menu = pick_list(choices, Some(EnergyChoice(energy)), move |choice| {
+        Message::SetEnergy {
+            track,
+            energy: choice.0,
+        }
+    })
+    .text_size(13)
+    .padding([1, 6])
+    .width(Fill);
+    match changed {
+        Some(date) => tooltip(
+            menu,
+            text(fill(&language.strings().tags_changed, &[("date", &date)])).size(13),
+            tooltip::Position::FollowCursor,
+        )
+        .style(container::rounded_box)
+        .into(),
+        None => menu.into(),
+    }
+}
+
 /// A set position in the UI language.
 pub fn position_name(position: SetPosition, language: Language) -> &'static str {
     let strings = language.strings();
@@ -1791,8 +1837,9 @@ fn track_row<'a>(
             style(cell(bpm)),
             style(cell(length)),
             stars_cell(track, stars, track.streaming),
-            tag_cell(
-                tags.energy.map(|energy| energy.to_string()),
+            energy_cell(
+                track.id,
+                tags.energy,
                 tags.energy_changed.as_deref(),
                 language,
             ),

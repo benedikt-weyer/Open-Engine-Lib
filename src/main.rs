@@ -526,6 +526,12 @@ pub enum Message {
     /// Engine Lib's fields, kept in the track's comment.
     TrackMenuTags,
     TagsEnergy(Option<u8>),
+    /// The energy menu of a row of the track list: give the track this energy (none: take
+    /// it away), written at once.
+    SetEnergy {
+        track: u32,
+        energy: Option<u8>,
+    },
     TagsPosition(Option<model::SetPosition>),
     TagsVocal(Option<bool>),
     TagsConfirm,
@@ -1993,6 +1999,7 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::GenreSet { .. }
         | Message::TrackMenuTags
         | Message::TagsEnergy(..)
+        | Message::SetEnergy { .. }
         | Message::TagsPosition(..)
         | Message::TagsVocal(..)
         | Message::TagsConfirm

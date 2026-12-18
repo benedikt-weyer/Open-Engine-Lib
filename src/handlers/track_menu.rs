@@ -192,7 +192,27 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
             }
         }
         // The databases are being cloned: a change made now might miss the clone.
-        Message::TagsConfirm if state.locked() => {}
+        Message::TagsConfirm | Message::SetEnergy { .. } if state.locked() => {}
+        Message::SetEnergy { track, energy } => {
+            let backend = state.backend();
+            if let (LibraryState::Open(browser), Some(backend)) = (&state.library, backend)
+                && let Some(current) = browser.library.track_by_id(track)
+                && browser.track_tags(current).energy != energy
+            {
+                return Task::perform(
+                    backend::set_track_tags(
+                        backend,
+                        Arc::clone(&browser.library),
+                        vec![track],
+                        backend::TagEdit {
+                            energy: Some(energy),
+                            ..backend::TagEdit::default()
+                        },
+                    ),
+                    Message::TagsSet,
+                );
+            }
+        }
         Message::TagsConfirm => {
             let backend = state.backend();
             if let (Some(dialog), LibraryState::Open(browser)) =
