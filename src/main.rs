@@ -41,10 +41,11 @@ use repair_view::Stage as RepairStage;
 use session::{Session, SessionStore};
 use sync_view::Stage as SyncStage;
 use views::{
-    browser, cue_bar, cue_editor, deck, deck_stack, error_text, folder_menu, genre_dialog,
-    import_view, library_sync_view, loop_bar, loop_editor, menubar, navbar, origin_prefix_dialog,
-    player_bar, playlist_dialog, playlist_drag, playlist_menu, progress_view, repair_view,
-    right_click, settings, sidebar, smart_editor, sync_view, tabs, tags_dialog, toast, track_menu,
+    browser, cue_bar, cue_editor, cue_menu, deck, deck_stack, error_text, folder_menu,
+    genre_dialog, import_view, library_sync_view, loop_bar, loop_editor, menubar, navbar,
+    origin_prefix_dialog, player_bar, playlist_dialog, playlist_drag, playlist_menu, progress_view,
+    repair_view, right_click, settings, sidebar, smart_editor, sync_view, tabs, tags_dialog, toast,
+    track_menu,
 };
 use waveform::{Waveform, Waveforms};
 
@@ -194,6 +195,11 @@ struct State {
     /// The saved loops of the tracks played, and whether a change to them is being written.
     loops: TrackLoops,
     loops_busy: bool,
+    /// A cue of the track in the player being dragged along its waveform.
+    cue_drag: Option<cues::Dragged>,
+    /// The context menu of a cue of the track in the player (right click on its pad or on
+    /// the waveform), while it is open.
+    cue_menu: Option<cue_menu::Menu>,
     /// The list the queue was made from, so its playing row can be marked.
     play_source: Option<Source>,
     /// A failed request to the backend.
@@ -664,8 +670,30 @@ pub enum Message {
     CueJump(usize),
     /// An empty pad of the playing track was clicked: set a cue at the playhead.
     CueAdd(usize),
-    /// A pad of the playing track was right-clicked: remove its cue.
+    /// Remove the cue of a pad of the playing track (from the cue's menu).
     CueRemove(usize),
+    /// A cue on the waveform of the playing track is being dragged: it moved past the slop.
+    /// `lead` is how far (seconds) the middle of the zoomed waveform stays before the cue
+    /// while the waveform follows it.
+    CueDragStart {
+        slot: usize,
+        lead: f64,
+    },
+    /// The dragged cue is at so many seconds into the track (before quantizing).
+    CueDragTo(f64),
+    /// The dragged cue was let go: it is saved where it is.
+    CueDragEnd,
+    /// A cue of the playing track (its pad, or its mark on the waveform) was right-clicked:
+    /// its menu opens at this point of the window.
+    CueMenuOpen {
+        slot: usize,
+        at: iced::Point,
+    },
+    CueMenuClose,
+    /// Move the cue of a pad of the playing track to the playhead.
+    CueToPlayhead(usize),
+    /// The "Quantize" checkbox: hot cues and loops go on the nearest beat.
+    QuantizeToggled(bool),
     CueEditorOpen,
     CueEditor(cue_editor::Event),
     CueEditorSave,
@@ -764,6 +792,8 @@ impl State {
             cues_busy: false,
             loops: TrackLoops::default(),
             loops_busy: false,
+            cue_drag: None,
+            cue_menu: None,
             play_source: None,
             backend_error: None,
             gain_draft: None,
@@ -1666,6 +1696,22 @@ impl State {
         self.clock.delayed(delay).position(Instant::now(), duration)
     }
 
+    /// `seconds` into the playing track put on the nearest beat of its beatgrid when
+    /// quantizing is on; else (or without a grid) as it is.
+    fn quantized(&self, seconds: f64) -> f64 {
+        if !self.config.effective().quantize {
+            return seconds;
+        }
+        match self.playing_id().map(|id| self.waveforms.display(id)) {
+            Some(waveform::Display::Ready(waveform)) => waveform
+                .grid
+                .as_ref()
+                .and_then(|grid| grid.nearest_beat(seconds))
+                .map_or(seconds, |beat| beat.clamp(0.0, waveform.duration)),
+            _ => seconds,
+        }
+    }
+
     /// How long the playing track is, in seconds, once its waveform is known.
     fn playing_duration(&self) -> Option<f64> {
         match self.playing_id().map(|id| self.waveforms.display(id)) {
@@ -1866,6 +1912,7 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::RetryBackend
         | Message::ThemeSelected(..)
         | Message::WaveformColorsSelected(..)
+        | Message::QuantizeToggled(..)
         | Message::WaveformDelayDragged(..)
         | Message::WaveformDelayReleased
         | Message::StemsKeyEdited(..)
@@ -2075,6 +2122,12 @@ fn handle(state: &mut State, message: Message) -> Task<Message> {
         | Message::CueEditorSave
         | Message::CueJump(..)
         | Message::CueRemove(..)
+        | Message::CueDragStart { .. }
+        | Message::CueDragTo(..)
+        | Message::CueDragEnd
+        | Message::CueMenuOpen { .. }
+        | Message::CueMenuClose
+        | Message::CueToPlayhead(..)
         | Message::CuesEdited { .. }
         | Message::CuesLoaded(..) => handlers::cues::handle(state, message),
         Message::LoopAdd(..)
@@ -2236,6 +2289,9 @@ fn with_windows<'a>(
     }
     if let Some(dialog) = &state.origin_prefix {
         return iced::widget::stack![window, origin_prefix_dialog::modal(dialog, language)].into();
+    }
+    if let Some(menu) = &state.cue_menu {
+        return iced::widget::stack![window, cue_menu::layer(menu, language)].into();
     }
     if let (Some(menu), LibraryState::Open(_)) = (&state.track_menu, &state.library) {
         return iced::widget::stack![window, track_menu::layer(menu, language)].into();
@@ -3015,6 +3071,8 @@ mod tests {
             cues_busy: false,
             loops: TrackLoops::default(),
             loops_busy: false,
+            cue_drag: None,
+            cue_menu: None,
             play_source: None,
             backend_error: None,
             gain_draft: None,
@@ -5329,6 +5387,116 @@ mod tests {
         // The mouse's scratch is followed locally.
         state.scratch = Some(10.0);
         assert!(!state.scratched_by_controller());
+    }
+
+    /// A playing track 100 s long with a beatgrid at 120 BPM (a beat every half second from
+    /// 0), with these cues.
+    fn state_playing_on_a_grid(cues: Vec<Cue>) -> State {
+        let mut state = state_playing_with_cues(cues);
+        let grid = waveform::BeatGrid::new(vec![
+            waveform::Marker {
+                position: 0.0,
+                beat_number: 0,
+            },
+            waveform::Marker {
+                position: 2.0,
+                beat_number: 4,
+            },
+        ]);
+        assert!(state.waveforms.claim(1));
+        let generation = state.waveforms.generation();
+        state.waveforms.set(
+            generation,
+            1,
+            Some(Arc::new(Waveform::new(100.0, 100.0, vec![], grid))),
+        );
+        state
+    }
+
+    #[test]
+    fn dragging_a_cue_moves_it_and_quantizing_puts_it_on_a_beat() {
+        let mut state = state_playing_on_a_grid(vec![Cue::new(2, 5.0)]);
+        let position = |state: &State| state.cues.get(1).unwrap()[0].position;
+
+        let _ = handle(&mut state, Message::CueDragStart { slot: 2, lead: 1.0 });
+        let drag = state.cue_drag.expect("the drag begins");
+        assert_eq!((drag.slot, drag.from, drag.position), (2, 5.0, 5.0));
+        let _ = handle(&mut state, Message::CueDragTo(7.3));
+        assert_eq!(state.cue_drag.unwrap().position, 7.3, "not quantized");
+        // The track has its ends.
+        let _ = handle(&mut state, Message::CueDragTo(-3.0));
+        assert_eq!(state.cue_drag.unwrap().position, 0.0);
+        let _ = handle(&mut state, Message::CueDragTo(7.3));
+        let _ = handle(&mut state, Message::CueDragEnd);
+        assert!(state.cue_drag.is_none());
+        assert_eq!(position(&state), 7.3, "shown where it was let go");
+
+        state.config.set_quantize(true).unwrap();
+        let _ = handle(&mut state, Message::CueDragStart { slot: 2, lead: 0.0 });
+        let _ = handle(&mut state, Message::CueDragTo(9.2));
+        assert_eq!(state.cue_drag.unwrap().position, 9.0, "on the nearest beat");
+        let _ = handle(&mut state, Message::CueDragEnd);
+        assert_eq!(position(&state), 9.0);
+
+        // Not while a change of the cues is written.
+        state.cues_busy = true;
+        let _ = handle(&mut state, Message::CueDragStart { slot: 2, lead: 0.0 });
+        assert!(state.cue_drag.is_none());
+    }
+
+    #[test]
+    fn quantizing_puts_a_new_cue_and_a_new_loop_on_the_nearest_beat() {
+        let mut state = state_playing_on_a_grid(vec![]);
+        assert!(state.loops.claim(1));
+        let generation = state.loops.generation();
+        let _ = handle(&mut state, Message::LoopsLoaded(generation, 1, Ok(vec![])));
+        let _ = handle(
+            &mut state,
+            Message::Status(Ok(PlaybackStatus {
+                position_ms: 10_200,
+                ..status_at(10, PlaybackState::Paused, false)
+            })),
+        );
+        assert!((state.playhead() - 10.2).abs() < 1e-6);
+        assert!(
+            (state.quantized(10.2) - 10.2).abs() < 1e-9,
+            "off by default"
+        );
+        state.config.set_quantize(true).unwrap();
+        assert_eq!(state.quantized(10.2), 10.0);
+        assert_eq!(state.quantized(10.3), 10.5);
+
+        // (There is no backend here, so `CueAdd` saves nothing: the cue editor shows what
+        // the playhead gives instead.)
+        let _ = handle(&mut state, Message::CueEditorOpen);
+        let editor = state.cue_editor.as_ref().expect("the editor opens");
+        assert!(editor.position_of(0).is_none());
+        let _ = handle(&mut state, Message::CueEditor(cue_editor::Event::Add(0)));
+        let editor = state.cue_editor.as_ref().unwrap();
+        assert_eq!(editor.position_of(0), Some(10.0));
+    }
+
+    #[test]
+    fn a_cues_menu_opens_for_a_set_pad_and_closes_with_what_it_offers() {
+        let mut state = state_playing_with_cues(vec![Cue::new(2, 5.0)]);
+        let at = iced::Point::new(10.0, 20.0);
+        let _ = handle(&mut state, Message::CueMenuOpen { slot: 4, at });
+        assert!(state.cue_menu.is_none(), "an empty pad has no menu");
+        let _ = handle(&mut state, Message::CueMenuOpen { slot: 2, at });
+        let menu = state.cue_menu.clone().expect("the menu opens");
+        assert_eq!((menu.slot, menu.title.as_str()), (2, "3 Cue 3"));
+        let _ = handle(&mut state, Message::CueJump(2));
+        assert!(state.cue_menu.is_none());
+
+        let _ = handle(&mut state, Message::CueMenuOpen { slot: 2, at });
+        let _ = handle(&mut state, Message::CueMenuClose);
+        assert!(state.cue_menu.is_none());
+
+        // A menu left open while another track started does nothing for that track.
+        let _ = handle(&mut state, Message::CueMenuOpen { slot: 2, at });
+        state.status.track_id = Some(7);
+        let _ = handle(&mut state, Message::CueEditorOpen);
+        assert!(state.cue_menu.is_none() && state.cue_editor.is_none());
     }
 
     #[test]

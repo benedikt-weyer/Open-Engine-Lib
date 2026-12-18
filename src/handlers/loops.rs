@@ -26,7 +26,7 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
                 && loops.iter().all(|saved| saved.slot != slot)
             {
                 let length = state.new_loop_length();
-                let mut start = state.playhead();
+                let mut start = state.quantized(state.playhead());
                 let mut end = start + length;
                 // A loop can't reach past the end of the track: it is moved back to fit.
                 if let Some(duration) = state.playing_duration()
@@ -65,7 +65,7 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
             }
         }
         Message::LoopEditor(event) => {
-            let playhead = state.playhead();
+            let playhead = state.quantized(state.playhead());
             if let loop_editor::Event::Go(slot) = &event {
                 let start = state
                     .loop_editor

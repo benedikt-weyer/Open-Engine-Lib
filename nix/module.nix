@@ -160,6 +160,16 @@ in
         '';
       };
 
+      quantize = lib.mkOption {
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
+        example = true;
+        description = ''
+          Quantize: a hot cue or loop set, moved or dragged in the player is put on the
+          nearest beat of the track's beatgrid. Unset means no.
+        '';
+      };
+
       waveform_count = lib.mkOption {
         type = lib.types.nullOr (lib.types.ints.between 1 4);
         default = null;

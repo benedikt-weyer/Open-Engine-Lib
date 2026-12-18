@@ -6,6 +6,7 @@
 pub(crate) mod browser;
 pub(crate) mod cue_bar;
 pub(crate) mod cue_editor;
+pub(crate) mod cue_menu;
 pub(crate) mod deck;
 pub(crate) mod deck_stack;
 pub(crate) mod error_text;

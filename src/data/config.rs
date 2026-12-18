@@ -193,6 +193,9 @@ pub struct Config {
     /// The key of Engine's stems files, as the user wrote it (32 hexadecimal digits): Open
     /// Engine Lib does not come with it. Empty for none.
     pub stems_key: String,
+    /// Quantize: a hot cue or loop set, moved or dragged in the player goes to the nearest
+    /// beat of the track's beatgrid (a track without a grid is left as it is).
+    pub quantize: bool,
 }
 
 fn gain_is_valid(gain: f32) -> bool {
@@ -265,6 +268,7 @@ impl Default for Config {
             waveform_count: 1,
             waveform_sources: DEFAULT_WAVEFORM_SOURCES,
             stems_key: String::new(),
+            quantize: false,
         }
     }
 }
@@ -306,6 +310,8 @@ struct Layer {
     waveform_sources: Option<Vec<WaveformSource>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     stems_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quantize: Option<bool>,
 }
 
 impl Layer {
@@ -330,7 +336,8 @@ impl Layer {
             follow_unit,
             waveform_count,
             waveform_sources,
-            stems_key
+            stems_key,
+            quantize
         );
     }
 
@@ -384,6 +391,9 @@ impl Layer {
         }
         if let Some(stems_key) = &self.stems_key {
             config.stems_key = stems_key.clone();
+        }
+        if let Some(quantize) = self.quantize {
+            config.quantize = quantize;
         }
     }
 }
@@ -753,6 +763,11 @@ impl ConfigStore {
     /// Turns following a DJ unit over StageLinQ on or off.
     pub fn set_follow_unit(&mut self, follow: bool) -> io::Result<()> {
         self.edit(|layer| layer.follow_unit = Some(follow))
+    }
+
+    /// Sets whether hot cues and loops are put on the nearest beat.
+    pub fn set_quantize(&mut self, quantize: bool) -> io::Result<()> {
+        self.edit(|layer| layer.quantize = Some(quantize))
     }
 
     /// Sets how many waveforms are shown (1 to `MAX_WAVEFORMS`).

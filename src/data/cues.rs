@@ -39,6 +39,34 @@ impl Cue {
     }
 }
 
+/// A cue of the track in the player being dragged along its waveform.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Dragged {
+    /// The track it is a cue of.
+    pub track: u32,
+    pub slot: usize,
+    /// Where it was before the drag.
+    pub from: f64,
+    /// Where it is dragged to (on a beat when quantizing).
+    pub position: f64,
+    /// How far, in seconds, the middle of the zoomed waveform stays before the cue while it
+    /// is dragged: the waveform follows the cue (0 keeps the cue in the middle).
+    pub lead: f64,
+}
+
+/// `list` with the cue of `slot` moved to `position` (its name and color kept). `None` if
+/// the slot has no cue.
+pub fn moved(list: &[Cue], slot: usize, position: f64) -> Option<Vec<Cue>> {
+    let cue = list.iter().find(|cue| cue.slot == slot)?;
+    Some(with(
+        list,
+        Cue {
+            position,
+            ..cue.clone()
+        },
+    ))
+}
+
 /// What Engine calls the cue of a pad when the user has not named it. (It is saved with
 /// the cue, so it is not translated.)
 pub fn default_label(slot: usize) -> String {
@@ -204,6 +232,14 @@ mod tests {
         assert_eq!(moved[1].position, 9.0);
         assert_eq!(slots(&without(&list, 1)), [5]);
         assert_eq!(slots(&without(&list, 0)), [1, 5]);
+
+        let mut named = Cue::new(5, 1.0);
+        named.label = "Drop".into();
+        let list = [Cue::new(1, 2.0), named];
+        let moved = super::moved(&list, 5, 7.5).unwrap();
+        assert_eq!((moved[1].label.as_str(), moved[1].position), ("Drop", 7.5));
+        assert_eq!(moved[0], list[0]);
+        assert_eq!(super::moved(&list, 3, 1.0), None);
     }
 
     #[test]

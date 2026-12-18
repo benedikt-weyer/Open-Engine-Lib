@@ -116,6 +116,17 @@ impl BeatGrid {
         }
         beats
     }
+
+    /// The beat nearest to `seconds`. (A grid always has beats on both sides of any
+    /// moment: it carries on before its first marker and after its last.)
+    pub fn nearest_beat(&self, seconds: f64) -> Option<f64> {
+        // Wide enough for a beat at any tempo a track has (down to 30 BPM).
+        const REACH: f64 = 4.0;
+        self.beats(seconds - REACH, seconds + REACH)
+            .into_iter()
+            .map(|beat| beat.time)
+            .min_by(|a, b| (a - seconds).abs().total_cmp(&(b - seconds).abs()))
+    }
 }
 
 /// Tells one `Waveform` from another, even when they are the same data (the display
@@ -284,6 +295,18 @@ mod tests {
 
     fn times(beats: &[Beat]) -> Vec<(f64, i64)> {
         beats.iter().map(|beat| (beat.time, beat.number)).collect()
+    }
+
+    #[test]
+    fn a_moment_snaps_to_the_nearest_beat() {
+        // 120 BPM: a beat every half second, starting a quarter second in.
+        let grid = grid(&[(0.25, 0), (2.25, 4)]);
+        assert_eq!(grid.nearest_beat(0.4), Some(0.25));
+        assert_eq!(grid.nearest_beat(0.6), Some(0.75));
+        assert_eq!(grid.nearest_beat(1.25), Some(1.25));
+        // Before the first marker and after the last, the grid carries on.
+        assert_eq!(grid.nearest_beat(0.1), Some(0.25));
+        assert_eq!(grid.nearest_beat(10.1), Some(10.25));
     }
 
     #[test]

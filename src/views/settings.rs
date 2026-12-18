@@ -446,6 +446,13 @@ pub fn view<'a>(
         ));
     }
 
+    page = page.push(
+        checkbox(current.quantize)
+            .label(&strings.quantize_toggle)
+            .on_toggle(Message::QuantizeToggled),
+    );
+    page = page.push(text(&strings.quantize_tip).size(14).style(text::secondary));
+
     page = page.push(text(&strings.waveform_gains_heading).size(20));
     page = page.push(
         text(&strings.waveform_gains_hint)

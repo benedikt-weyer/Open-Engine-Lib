@@ -108,6 +108,16 @@ fn toolbar<'a>(state: &'a State, language: Language) -> Element<'a, Message> {
     )
     .style(container::rounded_box);
 
+    let quantize = tooltip(
+        checkbox(config.quantize)
+            .label(&strings.quantize_toggle)
+            .text_size(13)
+            .on_toggle(Message::QuantizeToggled),
+        text(&strings.quantize_tip).size(13),
+        tooltip::Position::Top,
+    )
+    .style(container::rounded_box);
+
     let status: Element<'a, Message> = if config.follow_unit {
         let message = unit_status(state, language);
         text(message).size(13).style(text::secondary).into()
@@ -128,6 +138,7 @@ fn toolbar<'a>(state: &'a State, language: Language) -> Element<'a, Message> {
     row![
         follow,
         container(status).width(Fill),
+        quantize,
         count_menu,
         deck::scheme_menu(config.waveform_colors, language),
     ]
@@ -234,6 +245,7 @@ fn player_slot<'a>(
         deck::Marks {
             cues: state.cues.get(id).unwrap_or_default(),
             loops: state.loops.get(id).unwrap_or_default(),
+            dragged: state.cue_drag.filter(|drag| drag.track == id),
         },
         clock,
         deck::Look {
@@ -298,6 +310,7 @@ fn deck_slot<'a>(
                 deck::Marks {
                     cues: state.cues.get(id).unwrap_or_default(),
                     loops: state.loops.get(id).unwrap_or_default(),
+                    dragged: None,
                 },
                 // (The unit plays the sound itself: no delay for this computer's speakers.)
                 state.dj_unit.clock(number),

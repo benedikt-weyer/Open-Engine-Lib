@@ -1,14 +1,16 @@
 //! The row of cue pads under the waveform of the track in the player: one per pad of
 //! Engine's eight. A pad that is set shows the cue in its color, and clicking it jumps to
-//! the cue (right-clicking removes it); an empty pad sets a cue at the playhead.
+//! the cue (right-clicking opens the cue's menu, `cue_menu.rs`); an empty pad sets a cue at
+//! the playhead.
 
-use iced::widget::{Space, button, container, mouse_area, row, text, tooltip};
+use iced::widget::{Space, button, container, row, text, tooltip};
 use iced::{Background, Border, Center, Element, Fill, Theme};
 
 use crate::Message;
 use crate::config::Language;
 use crate::cues::{self, Cue, SLOTS};
 use crate::i18n::fill;
+use crate::right_click::right_click;
 
 const PAD_WIDTH: f32 = 104.0;
 
@@ -105,9 +107,8 @@ fn pad<'a>(
             ("time", &cues::format_position(cue.position)),
         ],
     );
-    let pad: Element<'a, Message> = mouse_area(set)
-        .on_right_press(Message::CueRemove(slot))
-        .into();
+    let pad: Element<'a, Message> =
+        right_click(set, move |at| Message::CueMenuOpen { slot, at }).into();
     tooltip(pad, text(tip).size(13), tooltip::Position::Top)
         .style(container::rounded_box)
         .into()

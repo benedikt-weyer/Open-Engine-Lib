@@ -4,6 +4,10 @@
 //! the app's player (which it can scratch and seek) or the one on a deck of the DJ unit
 //! followed over StageLinQ (which it only shows); up to four are stacked, smaller then.
 //!
+//! The cues of the app's player can be used on both views: clicking one jumps to it,
+//! dragging one moves it (the zoomed waveform follows the cue meanwhile, and goes back to
+//! the playhead when it is let go) and right-clicking one opens its menu.
+//!
 //! How the waveform is colored is a setting (`WaveformColors`) that can also be changed
 //! from a menu next to the display.
 
@@ -80,12 +84,26 @@ fn scheme_choice(language: Language, colors: WaveformColors) -> SchemeChoice {
     }
 }
 
-/// What is marked on the track: its cues and saved loops.
+/// What is marked on the track: its cues and saved loops, and the cue being dragged.
 #[derive(Clone, Copy)]
 pub struct Marks<'a> {
     pub cues: &'a [Cue],
     pub loops: &'a [Loop],
+    pub dragged: Option<cues::Dragged>,
 }
+
+impl Marks<'_> {
+    /// Where a cue is drawn: where it is dragged to, while it is.
+    fn position_of(&self, cue: &Cue) -> f64 {
+        match self.dragged {
+            Some(dragged) if dragged.slot == cue.slot => dragged.position,
+            _ => cue.position,
+        }
+    }
+}
+
+/// How near (in pixels) to a cue's line the pointer grabs the cue.
+const CUE_GRAB: f32 = 4.0;
 
 /// How a waveform is drawn.
 #[derive(Debug, Clone, Copy)]
@@ -330,8 +348,25 @@ struct ZoomState {
     /// By piece: the geometry of `PIECE_SECONDS` of the track (outline and beatgrid),
     /// made when the piece first comes into view.
     pieces: RefCell<Vec<canvas::Cache>>,
-    /// The button is down on the waveform: dragging it scratches the track.
-    drag: Option<Drag>,
+    /// The button is down on the waveform or on a cue.
+    grab: Option<Grab>,
+}
+
+/// What the button went down on in the zoomed waveform.
+#[derive(Debug, Clone, Copy)]
+enum Grab {
+    /// The waveform: dragging it scratches the track.
+    Waveform(Drag),
+    /// A cue: dragging it moves the cue, letting go without having moved it jumps to it.
+    Cue {
+        slot: usize,
+        /// Where the button went down, in pixels from the left edge.
+        start: f32,
+        /// Where the cue was then, in seconds.
+        from: f64,
+        /// Moved far enough to be dragged.
+        dragging: bool,
+    },
 }
 
 /// A drag of the zoomed waveform, in pixels from its left edge.
@@ -370,6 +405,40 @@ struct ScrollingWaveform<'a> {
     interactive: bool,
 }
 
+impl ScrollingWaveform<'_> {
+    /// Where the playhead is, and where the view starts (seconds into the track): around the
+    /// playhead, or while a cue is dragged, around a point that keeps the same distance from
+    /// the cue, so that the waveform follows it.
+    fn view(&self) -> (f64, f64) {
+        let playhead = self.clock.position(Instant::now(), self.waveform.duration);
+        let middle = self
+            .marks
+            .dragged
+            .map_or(playhead, |dragged| dragged.position - dragged.lead);
+        (playhead, middle - VISIBLE_SECONDS / 2.0)
+    }
+
+    /// The pad of the cue under `point` (from the widget's top left): on its line or its
+    /// flag. Where flags overlap, the one drawn last (on top) wins.
+    fn cue_at(
+        &self,
+        point: Point,
+        height: f32,
+        start: f64,
+        pixels_per_second: f64,
+    ) -> Option<usize> {
+        self.marks
+            .cues
+            .iter()
+            .rev()
+            .find(|cue| {
+                let x = ((self.marks.position_of(cue) - start) * pixels_per_second) as f32;
+                (point.x - x).abs() <= CUE_GRAB || cue_flag(cue, x, height).1.contains(point)
+            })
+            .map(|cue| cue.slot)
+    }
+}
+
 impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<ZoomState>()
@@ -405,43 +474,102 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
     ) {
         let bounds = layout.bounds();
         let pixels_per_second = f64::from(bounds.width) / VISIBLE_SECONDS;
+        let (playhead, start) = self.view();
         let state = tree.state.downcast_mut::<ZoomState>();
         match event {
             Event::Mouse(_) if !self.interactive => {}
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) => {
                 if let Some(point) = cursor.position_in(bounds) {
-                    state.drag = Some(Drag {
-                        start: point.x,
-                        at: point.x,
-                        scratching: false,
+                    let cue = self.cue_at(point, bounds.height, start, pixels_per_second);
+                    state.grab = Some(match cue {
+                        Some(slot) => Grab::Cue {
+                            slot,
+                            start: point.x,
+                            from: self
+                                .marks
+                                .cues
+                                .iter()
+                                .find(|cue| cue.slot == slot)
+                                .map_or(0.0, |cue| self.marks.position_of(cue)),
+                            dragging: false,
+                        },
+                        None => Grab::Waveform(Drag {
+                            start: point.x,
+                            at: point.x,
+                            scratching: false,
+                        }),
                     });
                     shell.capture_event();
                 }
             }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) => {
+                if let Some(point) = cursor.position_in(bounds)
+                    && let Some(slot) = self.cue_at(point, bounds.height, start, pixels_per_second)
+                    && let Some(at) = cursor.position()
+                {
+                    shell.publish(Message::CueMenuOpen { slot, at });
+                    shell.capture_event();
+                }
+            }
             Event::Mouse(mouse::Event::CursorMoved { position }) => {
-                if let Some(drag) = &mut state.drag {
-                    // (Also when the pointer is off the waveform: the drag goes on.)
-                    let x = position.x - bounds.x;
-                    if !drag.scratching && (x - drag.start).abs() >= DRAG_SLOP {
-                        drag.scratching = true;
-                        shell.publish(Message::ScratchStart);
-                    }
-                    if drag.scratching {
-                        let seconds = scratched_seconds(x - drag.at, pixels_per_second);
-                        drag.at = x;
-                        if seconds != 0.0 {
-                            shell.publish(Message::ScratchBy(seconds));
+                // (Also when the pointer is off the waveform: the drag goes on.)
+                let x = position.x - bounds.x;
+                match &mut state.grab {
+                    Some(Grab::Waveform(drag)) => {
+                        if !drag.scratching && (x - drag.start).abs() >= DRAG_SLOP {
+                            drag.scratching = true;
+                            shell.publish(Message::ScratchStart);
                         }
-                        shell.capture_event();
+                        if drag.scratching {
+                            let seconds = scratched_seconds(x - drag.at, pixels_per_second);
+                            drag.at = x;
+                            if seconds != 0.0 {
+                                shell.publish(Message::ScratchBy(seconds));
+                            }
+                            shell.capture_event();
+                        }
                     }
+                    Some(Grab::Cue {
+                        slot,
+                        start: grabbed,
+                        from,
+                        dragging,
+                    }) => {
+                        if !*dragging && (x - *grabbed).abs() >= DRAG_SLOP {
+                            *dragging = true;
+                            // The view is around the playhead until now: from here on it
+                            // keeps the distance to the cue it has.
+                            shell.publish(Message::CueDragStart {
+                                slot: *slot,
+                                lead: *from - playhead,
+                            });
+                        }
+                        if *dragging {
+                            // The waveform moves with the cue, so the pointer's way from
+                            // where it went down is how far the cue has gone.
+                            let moved = f64::from(x - *grabbed) / pixels_per_second;
+                            shell.publish(Message::CueDragTo(*from + moved));
+                            shell.capture_event();
+                        }
+                    }
+                    None => {}
                 }
             }
             Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
-                if let Some(drag) = state.drag.take()
-                    && drag.scratching
-                {
-                    shell.publish(Message::ScratchEnd);
-                    shell.capture_event();
+                match state.grab.take() {
+                    Some(Grab::Waveform(drag)) if drag.scratching => {
+                        shell.publish(Message::ScratchEnd);
+                        shell.capture_event();
+                    }
+                    Some(Grab::Cue { slot, dragging, .. }) => {
+                        shell.publish(if dragging {
+                            Message::CueDragEnd
+                        } else {
+                            Message::CueJump(slot)
+                        });
+                        shell.capture_event();
+                    }
+                    _ => {}
                 }
             }
             _ => {}
@@ -464,14 +592,27 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
         _renderer: &Renderer,
     ) -> mouse::Interaction {
         let state = tree.state.downcast_ref::<ZoomState>();
+        let bounds = layout.bounds();
         if !self.interactive {
-            mouse::Interaction::default()
-        } else if state.drag.is_some_and(|drag| drag.scratching) {
-            mouse::Interaction::Grabbing
-        } else if cursor.is_over(layout.bounds()) {
-            mouse::Interaction::Grab
+            return mouse::Interaction::default();
+        }
+        match state.grab {
+            Some(Grab::Waveform(drag)) if drag.scratching => return mouse::Interaction::Grabbing,
+            Some(Grab::Cue { dragging: true, .. }) => return mouse::Interaction::Grabbing,
+            _ => {}
+        }
+        let Some(point) = cursor.position_in(bounds) else {
+            return mouse::Interaction::default();
+        };
+        let pixels_per_second = f64::from(bounds.width) / VISIBLE_SECONDS;
+        let (_, start) = self.view();
+        if self
+            .cue_at(point, bounds.height, start, pixels_per_second)
+            .is_some()
+        {
+            mouse::Interaction::Pointer
         } else {
-            mouse::Interaction::default()
+            mouse::Interaction::Grab
         }
     }
 
@@ -499,10 +640,9 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
             *state.of.borrow_mut() = Some(of);
         }
 
-        let now = self.clock.position(Instant::now(), waveform.duration);
+        let (playhead, start) = self.view();
         let pixels_per_second = f64::from(bounds.width) / VISIBLE_SECONDS;
-        let start = now - VISIBLE_SECONDS / 2.0;
-        let end = now + VISIBLE_SECONDS / 2.0;
+        let end = start + VISIBLE_SECONDS;
 
         let piece_count = (waveform.duration / PIECE_SECONDS).ceil().max(1.0) as usize;
         let first = (start / PIECE_SECONDS).floor().max(0.0) as usize;
@@ -549,7 +689,8 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
         });
 
         // Over them: the cues (a few lines, so they are drawn anew every frame, which lets
-        // them change without the pieces being made again), and the playhead, in the middle.
+        // them change without the pieces being made again), and the playhead, in the middle
+        // (but where it is while the view follows a dragged cue).
         renderer.with_layer(bounds, |renderer| {
             let mut frame = Frame::new(renderer, bounds.size());
             let mut any = false;
@@ -563,7 +704,7 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
                 }
             }
             for cue in self.marks.cues {
-                let x = ((cue.position - start) * pixels_per_second) as f32;
+                let x = ((self.marks.position_of(cue) - start) * pixels_per_second) as f32;
                 // (A flag reaches to the right of its line, so a cue just off the left edge
                 // can still show.)
                 if x > -CUE_FLAG_REACH && x < bounds.width + 2.0 {
@@ -577,16 +718,19 @@ impl<'a> Widget<Message, Theme, Renderer> for ScrollingWaveform<'a> {
                 });
             }
 
-            renderer.fill_quad(
-                Quad {
-                    bounds: Rectangle::new(
-                        Point::new(bounds.x + bounds.width / 2.0 - 1.0, bounds.y),
-                        Size::new(2.0, bounds.height),
-                    ),
-                    ..Quad::default()
-                },
-                PLAYHEAD,
-            );
+            let x = ((playhead - start) * pixels_per_second) as f32;
+            if (0.0..=bounds.width).contains(&x) {
+                renderer.fill_quad(
+                    Quad {
+                        bounds: Rectangle::new(
+                            Point::new(bounds.x + x - 1.0, bounds.y),
+                            Size::new(2.0, bounds.height),
+                        ),
+                        ..Quad::default()
+                    },
+                    PLAYHEAD,
+                );
+            }
         });
     }
 }
@@ -671,6 +815,22 @@ fn paint_cue(frame: &mut Frame, cue: &Cue, x: f32, height: f32) {
         Color { a: 0.9, ..color },
     );
 
+    let (label, flag) = cue_flag(cue, x, height);
+    frame.fill_rectangle(flag.position(), flag.size(), color);
+    frame.fill_text(Text {
+        content: label,
+        position: Point::new(flag.x + 4.0, flag.y + 3.0),
+        color: cues::text_on(color),
+        size: Pixels(CUE_TEXT_SIZE),
+        ..Text::default()
+    });
+}
+
+const CUE_TEXT_SIZE: f32 = 12.0;
+
+/// What a cue's flag on the zoomed waveform says, and where it is, for a cue whose line is
+/// at `x`.
+fn cue_flag(cue: &Cue, x: f32, height: f32) -> (String, Rectangle) {
     let name = if cue.label == cues::default_label(cue.slot) {
         String::new()
     } else {
@@ -681,18 +841,14 @@ fn paint_cue(frame: &mut Frame, cue: &Cue, x: f32, height: f32) {
     } else {
         format!("{} {name}", cue.slot + 1)
     };
-    let size = 12.0;
+    let size = CUE_TEXT_SIZE;
     // About as wide as the text is, which is a bit over half its size per character.
     let width = (label.chars().count() as f32 * size * 0.6 + 8.0).min(CUE_FLAG_REACH);
-    let origin = Point::new(x + 1.0, height - size - 8.0);
-    frame.fill_rectangle(origin, Size::new(width, size + 6.0), color);
-    frame.fill_text(Text {
-        content: label,
-        position: Point::new(origin.x + 4.0, origin.y + 3.0),
-        color: cues::text_on(color),
-        size: Pixels(size),
-        ..Text::default()
-    });
+    let flag = Rectangle::new(
+        Point::new(x + 1.0, height - size - 8.0),
+        Size::new(width, size + 6.0),
+    );
+    (label, flag)
 }
 
 /// A loop on the zoomed waveform: the stretch it covers tinted in its color, a line at each
@@ -756,6 +912,39 @@ struct Overview<'a> {
 struct OverviewState {
     of: RefCell<Option<(Serial, WaveformColors, Size)>>,
     base: canvas::Cache,
+    /// The button is down on a cue.
+    grab: Option<OverviewGrab>,
+}
+
+/// A cue the button went down on in the overview: dragging it moves it (and the zoomed
+/// waveform shows it), letting go without having moved it jumps to it.
+#[derive(Debug, Clone, Copy)]
+struct OverviewGrab {
+    slot: usize,
+    /// Where the button went down, in pixels from the left edge.
+    start: f32,
+    dragging: bool,
+}
+
+/// How near (in pixels) to a cue's mark in the overview the pointer grabs it.
+const OVERVIEW_CUE_GRAB: f32 = 5.0;
+
+impl Overview<'_> {
+    /// The pad of the cue whose mark is nearest to `x` (pixels from the left edge), if one is
+    /// near enough to grab.
+    fn cue_near(&self, x: f32, width: f32) -> Option<usize> {
+        let duration = self.waveform.duration.max(f64::EPSILON);
+        self.marks
+            .cues
+            .iter()
+            .map(|cue| {
+                let at = (self.marks.position_of(cue) / duration) as f32 * width;
+                (cue.slot, (at - x).abs())
+            })
+            .filter(|(_, distance)| *distance <= OVERVIEW_CUE_GRAB)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(slot, _)| slot)
+    }
 }
 
 impl canvas::Program<Message> for Overview<'_> {
@@ -763,7 +952,7 @@ impl canvas::Program<Message> for Overview<'_> {
 
     fn update(
         &self,
-        _state: &mut OverviewState,
+        state: &mut OverviewState,
         event: &Event,
         bounds: Rectangle,
         cursor: mouse::Cursor,
@@ -771,8 +960,56 @@ impl canvas::Program<Message> for Overview<'_> {
         match event {
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.interactive => {
                 let point = cursor.position_in(bounds)?;
+                if let Some(slot) = self.cue_near(point.x, bounds.width) {
+                    state.grab = Some(OverviewGrab {
+                        slot,
+                        start: point.x,
+                        dragging: false,
+                    });
+                    return Some(Action::capture());
+                }
                 let seconds = f64::from(point.x / bounds.width) * self.waveform.duration;
                 Some(Action::publish(Message::SeekTo(seconds as f32)).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) if self.interactive => {
+                let point = cursor.position_in(bounds)?;
+                let slot = self.cue_near(point.x, bounds.width)?;
+                let at = cursor.position()?;
+                Some(Action::publish(Message::CueMenuOpen { slot, at }).and_capture())
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if state.grab.is_some() => {
+                let grab = state.grab.as_mut()?;
+                // (Also when the pointer is off the overview: the drag goes on.)
+                let x = (position.x - bounds.x).clamp(0.0, bounds.width);
+                if !grab.dragging {
+                    if (x - grab.start).abs() < DRAG_SLOP {
+                        return None;
+                    }
+                    grab.dragging = true;
+                    // The zoomed waveform shows the cue in its middle while it is dragged.
+                    return Some(
+                        Action::publish(Message::CueDragStart {
+                            slot: grab.slot,
+                            lead: 0.0,
+                        })
+                        .and_capture(),
+                    );
+                }
+                let seconds = f64::from(x / bounds.width.max(1.0)) * self.waveform.duration;
+                Some(Action::publish(Message::CueDragTo(seconds)).and_capture())
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.grab.is_some() =>
+            {
+                let grab = state.grab.take()?;
+                Some(
+                    Action::publish(if grab.dragging {
+                        Message::CueDragEnd
+                    } else {
+                        Message::CueJump(grab.slot)
+                    })
+                    .and_capture(),
+                )
             }
             Event::Window(window::Event::RedrawRequested(now)) if self.clock.is_running() => {
                 Some(Action::request_redraw_at(*now + OVERVIEW_REDRAW))
@@ -845,7 +1082,8 @@ impl canvas::Program<Message> for Overview<'_> {
         }
         // The cues: a line with a small square at the top, in the pad's color.
         for cue in self.marks.cues {
-            let x = (cue.position / waveform.duration.max(f64::EPSILON)) as f32 * width;
+            let x =
+                (self.marks.position_of(cue) / waveform.duration.max(f64::EPSILON)) as f32 * width;
             let color = cue.color();
             frame.fill_rectangle(
                 Point::new((x - 1.0).min(width - 2.0).max(0.0), 0.0),
@@ -868,11 +1106,15 @@ impl canvas::Program<Message> for Overview<'_> {
 
     fn mouse_interaction(
         &self,
-        _state: &OverviewState,
+        state: &OverviewState,
         bounds: Rectangle,
         cursor: mouse::Cursor,
     ) -> mouse::Interaction {
-        if self.interactive && cursor.is_over(bounds) {
+        if !self.interactive {
+            mouse::Interaction::default()
+        } else if state.grab.is_some_and(|grab| grab.dragging) {
+            mouse::Interaction::Grabbing
+        } else if cursor.is_over(bounds) {
             mouse::Interaction::Pointer
         } else {
             mouse::Interaction::default()

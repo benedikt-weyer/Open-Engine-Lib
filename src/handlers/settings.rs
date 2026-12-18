@@ -29,6 +29,13 @@ pub(crate) fn handle(state: &mut State, message: Message) -> Task<Message> {
                 .err()
                 .map(|e| e.to_string());
         }
+        Message::QuantizeToggled(quantize) => {
+            state.config_error = state
+                .config
+                .set_quantize(quantize)
+                .err()
+                .map(|e| e.to_string());
+        }
         Message::ResizeStarted(column) => {
             state.resize = Some(Resize {
                 column,
