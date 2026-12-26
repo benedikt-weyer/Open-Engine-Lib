@@ -11,35 +11,27 @@
 //! - it exits when its stdin is closed, which is how it notices that the UI is gone.
 
 mod audio_client;
-mod beatgrid;
-mod cache;
 mod controller;
-mod cues;
 mod dj_unit;
-mod folder;
+mod engine_api;
 mod folder_import;
-mod library;
-mod loops;
 mod mirror;
 mod name_order;
-mod new_library;
-mod origins;
-mod progress;
 mod repair;
-mod save;
 mod service;
 mod slot;
-mod smartlist;
-mod soundswitch;
 mod soundswitch_sync;
-mod sync;
-mod tag_cache;
-mod track_analysis;
 mod track_sync;
-mod track_tags;
 
+use std::path::PathBuf;
 use std::process::ExitCode;
 
+// Reading and writing the libraries is a crate of its own, shared with Open DJ Lighting:
+// https://github.com/benedikt-weyer/engine-library
+use engine_library::{
+    cache, cues, library, loops, new_library, origins, progress, save, smartlist, sync,
+    track_analysis, track_tags,
+};
 use open_engine_api::server::{self, Authorize};
 use open_engine_api::v1::backend_service_server::BackendServiceServer;
 use open_engine_api::v1::controller_service_server::ControllerServiceServer;
@@ -65,8 +57,35 @@ async fn main() -> ExitCode {
     }
 }
 
+/// Where the working copies of the libraries live: `$OPEN_ENGINE_LIB_CACHE`, else the user cache
+/// dir.
+fn library_cache() -> PathBuf {
+    std::env::var_os("OPEN_ENGINE_LIB_CACHE")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::cache_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("open-engine-lib")
+                .join("libraries")
+        })
+}
+
+/// Where earlier versions kept the origins of all libraries: in `$OPEN_ENGINE_LIB_DATA`, else the
+/// user data dir. It is only read now, to take over what it has.
+fn legacy_origins() -> PathBuf {
+    std::env::var_os("OPEN_ENGINE_LIB_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            dirs::data_dir()
+                .unwrap_or_else(std::env::temp_dir)
+                .join("open-engine-lib")
+        })
+        .join(origins::FILE)
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let authorize = Authorize::from_env()?;
+    origins::set_legacy_path(legacy_origins());
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let address = listener.local_addr()?;
 
@@ -75,11 +94,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Err(error) = &audio {
         eprintln!("open-engine-backend: no audio: {error}");
     }
-    let service = service::Service::new(
-        audio,
-        cache::default_root(),
-        controller::Controller::discover(),
-    );
+    let service = service::Service::new(audio, library_cache(), controller::Controller::discover());
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     server::when_stdin_closes(move || {
         let _ = stop.send(());

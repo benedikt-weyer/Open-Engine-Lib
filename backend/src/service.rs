@@ -16,6 +16,7 @@ use tonic::{Request, Response, Status};
 use crate::audio_client::Audio;
 use crate::controller::Controller;
 use crate::cues::Cue;
+use crate::engine_api;
 use crate::folder_import;
 use crate::library::{self, EditError, Library, OpenError};
 use crate::loops::Loop;
@@ -387,7 +388,7 @@ impl LibraryService for Service {
             .await
             .map_err(|error| Status::internal(error.to_string()))?
             .map_err(sync_status)?;
-        Ok(Response::new(diff))
+        Ok(Response::new(engine_api::diff(diff)))
     }
 
     async fn sync_to_source(
@@ -404,7 +405,7 @@ impl LibraryService for Service {
         .await
         .map_err(|error| Status::internal(error.to_string()))?
         .map_err(sync_status)?;
-        Ok(Response::new(done))
+        Ok(Response::new(engine_api::pushed(done)))
     }
 
     async fn pull_from_source(
@@ -423,7 +424,7 @@ impl LibraryService for Service {
         .map_err(sync_status)?;
         // The library that is open reads files that are gone.
         self.reopen(dir).await?;
-        Ok(Response::new(done))
+        Ok(Response::new(engine_api::pulled(done)))
     }
 
     async fn set_rating(
@@ -1724,7 +1725,7 @@ fn track_message(
         streaming: track.streaming,
         album_art_id: track.album_art,
         rating,
-        soundswitch: track.lighting.state.into(),
+        soundswitch: engine_api::soundswitch(track.lighting.state).into(),
         soundswitch_projects: track.lighting.projects.clone(),
         has_stems,
         origin_database_uuid: track.origin_key.as_ref().map(|(uuid, _)| uuid.clone()),

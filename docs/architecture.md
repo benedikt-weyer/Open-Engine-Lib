@@ -22,6 +22,8 @@ Open Engine Lib is three programs that run side by side. The UI talks to the lib
 | `open-engine-mcp` | `mcp/` | The MCP server for AI assistants: another client of the library process, which it starts itself with a cache of its own. See [mcp.md](mcp.md). |
 | `open-engine-api` | `api/` | The `.proto` files and the generated tonic code both sides use, and the startup helpers both processes share (`open_engine_api::server`). |
 
+Reading and writing the libraries (the working copy, the edits, comparing and saving, the formats) is a crate of its own, [`engine-library`](https://github.com/benedikt-weyer/engine-library), which Open DJ Lighting uses too. The library process adds what needs more than one library (syncing to another, importing a folder), the gRPC services, and `engine_api.rs`, which turns the crate's types into messages.
+
 All three share one version (`[workspace.package]` in the root `Cargo.toml`). The three executables have to stay in one folder: the UI looks for the library process next to itself, and the library process looks for the audio process next to itself (override: `OPEN_ENGINE_AUDIO`).
 
 ## Starting and stopping
